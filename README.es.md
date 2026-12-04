@@ -8,10 +8,10 @@ Microframework HTTP para [OFS](https://github.com/Samwns/Obsidian-Fault-Script) 
 - Archivos estáticos desde una carpeta (`static_dir`), solo con GET, hasta 16 MiB por archivo (los archivos mayores responden 404).
 - Analizador de peticiones (método, ruta, query sin procesar, cuerpo).
 - Capa de sockets en `lib/ofsweb_sock.ofs`: llama a las funciones de socket de libc mediante `attach {xenolith:...}`. No usa el módulo `net` de OFS.
-- Servidor secuencial (una conexión a la vez), ligado solo a `127.0.0.1`, `Connection: close`, tiempo de espera de inactividad por lectura en cada conexión.
+- Servidor secuencial (`serve`) o concurrente (`serve_pool`, N hilos, build nativo), ligado a `127.0.0.1` por defecto, keep-alive HTTP/1.1, tiempo de espera de inactividad por lectura en cada conexión.
 - Cuerpo de la petición leído como bytes por `Content-Length` (límite de 64 KiB; por encima, 413). `req.body` es una cadena cortada en el primer byte NUL; para datos binarios usa `body_byte` y `body_len`.
 - Cabeceras leídas hasta la línea vacía (límite de 8192 bytes; por encima, 431). Un byte NUL en la línea de petición o en las cabeceras responde 400.
-- `Transfer-Encoding` en la petición responde 501 sin llamar al handler (el cuerpo en chunked no se decodifica).
+- `Transfer-Encoding: chunked` se decodifica; otras codificaciones responden 501 sin llamar al handler.
 - Toda respuesta lleva `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` y `Referrer-Policy: no-referrer`.
 - Un `throw` en un handler se convierte en una respuesta 500 genérica; el mensaje va a stderr.
 
@@ -89,7 +89,7 @@ bash tests/run.sh             # suite de pruebas
 - `tests/test_must.ofs` (json_str, dotfiles y reglas de archivos estáticos, comparados con `tests/expected_must.txt`);
 - `tests/test_idle.sh` (socket real: una conexión inactiva se cierra y la siguiente petición recibe 200);
 - `tests/test_http.sh` (socket real: bind solo en `127.0.0.1`; cuerpo por `Content-Length` enviado en dos paquetes; cuerpo de 65536 bytes aceptado; 413 por encima del límite; POST sin `Content-Length` recibe cuerpo vacío; 431 para cabeceras sin línea vacía);
-- `tests/test_body_bytes.sh` (socket real: cuerpo con bytes NUL leído completo por `body_byte`, incluido un NUL dividido en dos paquetes; `Transfer-Encoding` recibe 501 sin llamar al handler);
+- `tests/test_body_bytes.sh` (socket real: cuerpo con bytes NUL leído completo por `body_byte`, incluido un NUL dividido en dos paquetes; `Transfer-Encoding` chunked se decodifica y llama al handler);
 - `tests/test_security.sh` (socket real, comprobaciones `SEC-*`: un cliente que envía bytes poco a poco se cierra por el plazo total; `..` en la ruta estática recibe 400 y `..%2f` codificado recibe 404; CR/LF en `Content-Type` no inyecta cabeceras; cabeceras de seguridad en 200 y 404; NUL en la línea de petición o en las cabeceras recibe 400 antes del timeout; un `throw` recibe 500 sin el detalle en la respuesta, con el detalle en stderr; archivo estático por encima de 16 MiB recibe 404; barras repetidas y barra final coinciden en rutas y estáticos).
 
 Los scripts de socket usan un puerto aleatorio en el rango 20000-39999 y necesitan `ss` y `timeout`.
@@ -98,17 +98,17 @@ El script termina con estado 1 si alguna verificación falla. Última ejecución
 
 ## Limitaciones conocidas (estado actual)
 
-- **Dirección de escucha:** `serve` escucha solo en `127.0.0.1`. No hay opción para elegir otra dirección.
-- **Límites fijos:** el límite de cabeceras (8192 bytes), el límite de cuerpo (65536 bytes) y el límite de archivo estático (16 MiB) son constantes internas de `lib/ofsweb.ofs` (`hdr_max`, `body_max`, `static_max`). La aplicación todavía no puede cambiarlos.
+- **Dirección de escucha:** por defecto `serve` escucha en `127.0.0.1`. `listen_host` cambia la dirección (IPv4 literal); con `0.0.0.0` queda accesible desde la red.
+- **Límites:** los límites de cabeceras (8192 bytes por defecto) y de cuerpo (65536 bytes por defecto) se cambian con `limits`. El límite de archivo estático (16 MiB) sigue fijo (`static_max`).
 - **Cabeceras hasta 8192 bytes:** una petición cuyo bloque de cabeceras (hasta la línea vacía) no termina dentro de 8192 bytes recibe 431. Los bytes después de la línea vacía cuentan solo para el cuerpo.
 - **Cuerpo hasta 64 KiB:** un `Content-Length` por encima de 65536 recibe 413 justo después de leer las cabeceras, sin leer el cuerpo. Un cliente que todavía esté enviando puede ver la conexión reiniciada en lugar de la respuesta.
 - **Bytes NUL:** NUL en la línea de petición o en las cabeceras recibe 400. En el cuerpo, NUL se acepta y lo lee `body_byte`, pero `req.body` (la cadena) sigue terminando en el primer NUL.
-- **Transfer-Encoding:** una petición con `Transfer-Encoding` recibe 501 y el handler no se llama. El cuerpo en chunked no se decodifica.
+- **Transfer-Encoding:** `chunked` se decodifica (tamaño hex, extensiones ignoradas, datos en varios paquetes). Otras codificaciones reciben 501 sin llamar al handler.
 - **`Content-Length` no válido:** un valor que no es número (o que no se puede leer) recibe 400.
 - **Sin `Content-Length`:** el cuerpo queda vacío.
-- **Un cliente a la vez:** el servidor es secuencial, sin hilos.
+- **Hilos:** `serve` es secuencial. `serve_pool(app, puerto, workers)` usa `workers` plumes y requiere `ofs build` (nativo); con `ofs run` el bucle de accept nunca termina.
 - **Dos tiempos de espera por conexión:** `idle_timeout` (por defecto 5 s) limita la espera entre dos lecturas. `total_timeout` (por defecto 30 s) limita la petición completa: un cliente que envía un byte a la vez se corta al pasar el plazo, así que no mantiene ocupado el único servidor indefinidamente. Ambos se desactivan con `0`.
-- **Sin cabeceras en la petición:** `Request` no tiene campo de cabeceras ni accesor para ellas. `Request.query` es la cadena sin procesar; no hay un helper para leerla por nombre.
+- **Cabeceras:** `header(req, "Nombre")` lee cualquier cabecera (sin distinguir mayúsculas). `Request.query` sigue siendo la cadena sin procesar.
 - **Errores de handler:** un `throw` recibe 500 con el texto genérico `Internal Server Error`, y el mensaje se escribe en stderr. Un fallo nativo (por ejemplo, un segmentation fault) no se captura y termina el proceso.
 - **Cabeceras de seguridad:** `Content-Security-Policy` no se envía, y las tres cabeceras anteriores no son configurables por la aplicación.
 - **Archivos estáticos:**
@@ -121,4 +121,25 @@ El script termina con estado 1 si alguna verificación falla. Última ejecución
   - los archivos mayores de 16 MiB (16777216 bytes) responden 404 sin leerse; los archivos menores se leen completos en memoria en cada petición.
 - **Rutas:** la coincidencia de rutas ignora segmentos vacíos y la barra final. En los estáticos se mantienen las barras repetidas, que el sistema de archivos trata como equivalentes.
 - **Línea de petición malformada:** responde 400.
-- **No implementado:** `HEAD`, `OPTIONS`, HTTPS, cookies, sesiones, middleware, keep-alive, peticiones en chunked y rutas por expresión regular.
+- **No implementado:** HTTPS, pipelining (una segunda petición en el mismo paquete cierra la conexión), trailers de chunked, rutas por expresión regular y sesiones fuera de la memoria (se pierden al reiniciar). Otras codificaciones de `Transfer-Encoding` responden 501.
+
+## Novedades de la fase 2
+
+- **Cabeceras de la petición:** `header(req, "Nombre")`, sin distinguir mayúsculas.
+- **Cookies:** `cookie(req, "nombre")` lee la cabecera `Cookie`; `set_cookie(res, nombre, valor)` añade `Set-Cookie` con `Path=/; HttpOnly; SameSite=Lax`; `clear_cookie(res, nombre)` la borra. Nombres y valores solo admiten `A-Za-z0-9_.-`; otros se ignoran.
+- **Hooks:** `before(app, h)` corre antes del enrutamiento; devuelve `ofsweb.pass()` para seguir o una respuesta para cortar. `after(app, h)` corre en toda respuesta, incluidas 404 y 405.
+- **HEAD:** usa la ruta GET y responde sin cuerpo, con el mismo `Content-Length`.
+- **OPTIONS:** sin ruta explícita, responde 204 con `Allow`. El `Allow` incluye `HEAD` cuando hay GET, y `OPTIONS`.
+- **Límites y host por aplicación:** `limits(app, cabeceras, cuerpo)` y `listen_host(app, "127.0.0.1")`. Un host inválido hace que `serve` devuelva 2.
+
+Pruebas: `tests/test_phase2.ofs` (en proceso) y `tests/test_phase2.sh` (socket). `tests/run.sh` pasa 50 verificaciones.
+
+## Fase 2, parte 2
+
+- **Keep-alive:** HTTP/1.1 mantiene la conexión abierta, salvo `Connection: close` en la petición; HTTP/1.0 cierra, salvo `Connection: keep-alive`. Si sobran bytes en el mismo paquete (pipelining), la conexión se cierra.
+- **Sesiones (en memoria):** `session(app, req)` devuelve un `SessionRef` (cookie `ofs_sid`, 128 bits aleatorios); `session_get`, `session_set`, `session_end` y `session_cookie(s, res)` (añade `Set-Cookie` solo en sesiones nuevas). El almacén usa un bloqueo `clasp` y guarda como máximo `sess_max` (1000) sesiones.
+- **Formularios:** `form(req, "nombre")` lee cuerpos urlencoded; `url_decode(s)`. Los bytes fuera de ASCII imprimible se decodifican como `?` (UTF-8 en `%XX` no se reconstruye).
+- **Validación:** `is_int(s)`, `len_between(s, lo, hi)`, `is_email_like(s)` (comprobación ligera, no es RFC 5322).
+- **Concurrencia:** `serve_pool(app, puerto, workers)`, solo con build nativo (`ofs build`). Los handlers deben ser thread-safe.
+
+Pruebas: `tests/test_phase2.ofs` y `tests/test_phase2.sh` (incluye keep-alive, pipelining y `serve_pool`).

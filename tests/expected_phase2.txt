@@ -1,0 +1,65 @@
+header host=exemplo
+header X-Bloqueia=[nao]
+header ausente=[]
+cookie sid=abc123
+cookie tema=escuro
+cookie ausente=[]
+HEAD status=200
+HEAD sem corpo=true
+OPTIONS status=204 allow=GET, HEAD, OPTIONS
+405 allow=GET, HEAD, OPTIONS
+bloqueado status=403 body=bloqueado extra=
+X-Tag: depois
+404 extra=
+X-Tag: depois
+HTTP/1.1 200 OK
+Content-Type: text/plain; charset=utf-8
+Content-Length: 2
+Set-Cookie: sid=abc123; Path=/; HttpOnly; SameSite=Lax
+X-Tag: depois
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+Referrer-Policy: no-referrer
+Connection: close
+
+ok
+cookie invalido extra=[]
+HTTP/1.1 200 OK
+Content-Type: text/plain; charset=utf-8
+Content-Length: 3
+Set-Cookie: sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax
+X-Tag: depois
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+Referrer-Policy: no-referrer
+Connection: close
+
+bye
+sid=42 tema=claro
+limites hdr=100 body=65536
+limites hdr=100 body=10
+host padrao=127.0.0.1
+HTTP/1.1 404 Not Found
+Content-Type: text/plain; charset=utf-8
+Content-Length: 9
+Content-Security-Policy: default-src 'self'
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+Referrer-Policy: no-referrer
+Connection: close
+
+Not Found
+csp invalida=[]
+sessao nova fresh=true tamanho sid=32
+sessao valor=bia ausente=[]
+sessao reaproveitada fresh=false valor=bia
+sessao com cookie: emitido=true
+sid desconhecido gera nova fresh=true
+apos encerrar valor=[] expira=
+Set-Cookie: ofs_sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax
+form nome=[Ana Silva] email=[a@b.com] idade=[-7]
+form x=[%zz] ausente=[]
+url_decode=[a+b c=?]
+is_int 42=true -7=true 4a=false vazio=false sinal=false
+len_between 3..5: ana=true ab=false
+email ana@x.com=true sem-arroba=false dois-arrobas=false sem-ponto=false

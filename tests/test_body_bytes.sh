@@ -2,7 +2,8 @@
 # Corpo como bytes e Transfer-Encoding:
 #   CA-B01: corpo com NUL chega inteiro, byte a byte, ate Content-Length.
 #   CA-B02: NUL no corpo recebido em dois pacotes continua contado.
-#   CA-B03: Transfer-Encoding (chunked) responde 501 sem invocar o handler.
+#   CA-B03: Transfer-Encoding chunked e decodificado e o handler roda (fase 2);
+#           outra codificacao responde 501 (coberto em test_phase2.sh).
 set -uo pipefail
 trap '' PIPE
 cd "$(dirname "$0")/.."
@@ -66,12 +67,12 @@ else
   fail "CA-B02 (resposta: $(printf '%s' "$resp" | tail -n 1))"
 fi
 
-# CA-B03: chunked -> 501 e o handler nao roda (a resposta nao e "handler called")
+# CA-B03: chunked e decodificado e o handler roda (200); a resposta nao e 501
 resp=$(request 'POST /count HTTP/1.1\r\nHost: t\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n')
-if [[ "$resp" == 'HTTP/1.1 501'* && "$resp" != *'handler called'* ]]; then
-  pass "CA-B03 Transfer-Encoding -> 501 sem invocar handler"
+if [[ "$resp" == 'HTTP/1.1 200'* && "$resp" == *'handler called'* ]]; then
+  pass "CA-B03 Transfer-Encoding chunked decodificado e handler chamado"
 else
-  fail "CA-B03 (esperado 501; resposta: $(printf '%s' "$resp" | head -n 1))"
+  fail "CA-B03 (esperado 200; resposta: $(printf '%s' "$resp" | head -n 1))"
 fi
 
 exit $status

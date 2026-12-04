@@ -1,0 +1,28 @@
+attach {F:../lib/ofsweb.ofs}
+
+// Servidor usado por tests/test_phase2.sh (porta __PORT__, trocada pelo script).
+vein hello(req: Request) -> Response {
+    return ofsweb.text(200, "ola " + req.method);
+}
+
+vein login(req: Request) -> Response {
+    return ofsweb.set_cookie(ofsweb.text(200, "logado"), "sid", "xyz");
+}
+
+vein eco_cookie(req: Request) -> Response {
+    return ofsweb.text(200, "sid=" + ofsweb.cookie(req, "sid"));
+}
+
+vein echo_body(req: Request) -> Response {
+    return ofsweb.text(200, "len=" + ofs_stone_to_obsidian(ofsweb.body_len(req)) + " body=" + req.body);
+}
+
+core main() {
+    forge app = ofsweb.app();
+    ofsweb.limits(app, 0, 100);
+    ofsweb.get(app, "/hello", hello);
+    ofsweb.get(app, "/login", login);
+    ofsweb.get(app, "/eco", eco_cookie);
+    ofsweb.post(app, "/echo", echo_body);
+    ofsweb.serve(app, __PORT__);
+}
