@@ -48,13 +48,13 @@ Testes de corpo (N-1, N-2) estão em `tests/test_body_bytes.sh` (CA-B01, CA-B02,
 ### H-1 — Servidor travado por conexão ociosa (mitigado)
 - Classe: indisponibilidade por cliente que segura a única conexão do servidor sequencial.
 - Estado: `sock.set_recv_timeout` aplica `SO_RCVTIMEO` e `SO_SNDTIMEO` com `a.idle_s` (padrão 5 s, `lib/ofsweb.ofs:45`), chamado em `serve` (`lib/ofsweb.ofs:425`). Quando `recv` expira, `handle_client` recebe `n <= 0` e fecha sem resposta se não houver bytes (`lib/ofsweb.ofs:484-487`).
-- Cabeçalhos em vários pacotes: cobertos pelo laço de leitura de `handle_client` (`lib/ofsweb.ofs:434-490`), que acumula até `\r\n\r\n`. A cobertura é indireta (CA-M01-a, corpo em dois pacotes). Não há teste dedicado para cabeçalhos em três pacotes (CA-M02-b).
-- Lacuna: o timeout é por `recv`, não um prazo total por conexão. Cliente que envia um byte a cada poucos segundos mantém a conexão e bloqueia o servidor. Não há CA-M03-b (cabeçalhos parciais e silêncio) nem teste de prazo total.
+- Cabeçalhos em vários pacotes: cobertos pelo laço de leitura de `handle_client` (`lib/ofsweb.ofs:434-490`), que acumula até `\r\n\r\n`. A cobertura é indireta (CA-M01-a, corpo em dois pacotes). Teste dedicado para cabeçalhos em três pacotes: CA-M02-b (`tests/test_http.sh`).
+- Lacuna: o timeout é por `recv`, não um prazo total por conexão. Cliente que envia um byte a cada poucos segundos mantém a conexão e bloqueia o servidor. CA-M03-b (cabeçalhos parciais e silêncio → 400 pelo timeout) está coberto em `tests/test_http.sh`. Continua sem teste o prazo total por conexão.
 - Evidência: `tests/test_idle.sh` (CA-M03-a: EOF antes de 5 s com timeout de 1 s; CA-M03-c).
 
 ### M-1 — Request-line malformada (corrigido)
 - `request_line_ok` (`lib/ofsweb.ofs:387-395`) exige método não vazio e dois espaços antes do fim da linha. `respond_request` responde 400 sem chamar handler (`lib/ofsweb.ofs:609-624`, com `text(400)` como padrão em `:610`).
-- Evidência: não há teste HTTP ponta a ponta para request-line malformada. Cobertura indireta por `tests/test_bugs.ofs` (BUG-01, `parse`). **Falta:** teste HTTP com linha malformada.
+- Evidência: não há teste HTTP ponta a ponta para request-line malformada. Cobertura indireta por `tests/test_bugs.ofs` (BUG-01, `parse`). Coberto por CA-M01-e em `tests/test_http.sh` (`GARBAGE`, `GET`, `GET/hello` → 400 sem invocar o handler).
 
 ### M-2 — Corpo sem Content-Length (corrigido)
 - `content_length` devolve 0 sem cabeçalho (corpo vazio), `-1` para valor não numérico (400, `lib/ofsweb.ofs:468-471`) e rejeita acima de `body_max = 65536` (413, `lib/ofsweb.ofs:472-475`, sem ler o corpo).
@@ -124,9 +124,9 @@ Testes de corpo (N-1, N-2) estão em `tests/test_body_bytes.sh` (CA-B01, CA-B02,
 
 ## Lacunas de teste (resumo)
 
-- CA-M02-b (cabeçalhos em três pacotes) e CA-M03-b (cabeçalhos parciais e silêncio): sem teste dedicado.
+- Fechadas nesta rodada: CA-M02-b (cabeçalhos em três pacotes), CA-M03-b (cabeçalhos parciais e silêncio) e 400 de request-line malformada (M-1, CA-M01-e).
 - H-1 residual: sem teste de prazo total por conexão (cliente que goteja bytes).
-- 400 de request-line malformada (M-1) e de `..` no caminho HTTP (M-3, L-1): sem teste ponta a ponta.
+- 400 de `..` no caminho HTTP (M-3, L-1): sem teste ponta a ponta.
 - L-6: CSP não enviado e sem configuração; sem teste de configuração (não existe).
 - L-2: falha nativa do handler não é coberta.
 - I-2: teste no limite exato (16 MiB) ausente.
@@ -137,7 +137,7 @@ Testes de corpo (N-1, N-2) estão em `tests/test_body_bytes.sh` (CA-B01, CA-B02,
 
 Nenhum item está aberto. Restam estes pontos, todos registrados acima:
 
-1. H-1: sem prazo total por conexão; cliente que goteja bytes segura o servidor sequencial. Sugere-se prazo total e teste CA-M03-b.
+1. H-1: sem prazo total por conexão; cliente que goteja bytes segura o servidor sequencial. Sugere-se prazo total por conexão. O CA-M03-b já está testado.
 2. L-6: `Content-Security-Policy` não é enviado e os cabeçalhos não são configuráveis.
 3. L-2: falha nativa dentro do handler não é capturada.
 4. N-1: `req.body` (string) continua truncado no primeiro NUL; o uso correto é `body_byte`/`body_len`.
