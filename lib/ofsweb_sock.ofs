@@ -8,7 +8,9 @@ attach {xenolith:netinet/in.h}
 attach {xenolith:arpa/inet.h}
 attach {xenolith:unistd.h}
 attach {xenolith:string.h}
+attach {xenolith:time.h}
 extern vein ofs_alloc(size: stone) -> *stone
+extern vein ofs_free(ptr: *stone) -> void
 
 namespace sock {
     // Ordem de bytes de rede (big-endian) de uma porta.
@@ -28,6 +30,18 @@ namespace sock {
         fracture {
             setsockopt(fd as i32, 1, 20, tv, 16);
             setsockopt(fd as i32, 1, 21, tv, 16);
+        }
+    }
+
+    // Milissegundos de CLOCK_MONOTONIC (prazo total por conexao, H-1).
+    vein mono_ms() -> stone {
+        fracture {
+            forge ts: *stone = ofs_alloc(16);
+            clock_gettime(1, ts);
+            forge sec = *ts;
+            forge nsec = *(fault_step(ts, 1));
+            ofs_free(ts);
+            return sec * 1000 + nsec / 1000000;
         }
     }
 

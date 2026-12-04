@@ -1,7 +1,7 @@
 attach {F:../lib/ofsweb.ofs}
 
 // Servidor usado por tests/test_security.sh (porta __PORT__, pasta estatica __PUB__,
-// timeout ocioso de 3 s). Cada rota exercita um item do relatorio de seguranca.
+// timeout ocioso de 3 s e prazo total de 4 s). Cada rota exercita um item do relatorio de seguranca.
 vein ok_handler(req: Request) -> Response {
     return ofsweb.text(200, "ok");
 }
@@ -20,6 +20,7 @@ vein boom_handler(req: Request) -> Response {
 core main() {
     forge app = ofsweb.app();
     ofsweb.idle_timeout(app, 3);
+    ofsweb.total_timeout(app, 4);
     ofsweb.static_dir(app, "__PUB__");
     ofsweb.get(app, "/hello", ok_handler);
     ofsweb.get(app, "/crlf", crlf_handler);

@@ -44,6 +44,7 @@ Ejemplo completo: `examples/app.ofs` (rutas `/`, `/api/users/:id`, `POST /api/ec
 | `ofsweb.app()` | Crea la aplicación (tiempo de espera de inactividad de 5 s, sin carpeta estática). |
 | `ofsweb.static_dir(app, dir)` | Carpeta estática; una cadena vacía la desactiva. |
 | `ofsweb.idle_timeout(app, secs)` | Segundos sin datos (por lectura) antes de cerrar una conexión inactiva; `0` desactiva el tiempo de espera. |
+| `ofsweb.total_timeout(app, secs)` | Plazo total, en segundos, para leer la petición completa (cabeceras y cuerpo) de una conexión; `0` lo desactiva. Por defecto 30 s. |
 | `ofsweb.get` / `ofsweb.post` / `ofsweb.on` | Registro de rutas. |
 | `ofsweb.text` / `json` / `html` / `respond` | Constructores de respuesta. |
 | `ofsweb.param(req, name)` | Valor de parámetro de ruta, o `""`. |
@@ -89,7 +90,7 @@ bash tests/run.sh             # suite de pruebas
 - `tests/test_idle.sh` (socket real: una conexión inactiva se cierra y la siguiente petición recibe 200);
 - `tests/test_http.sh` (socket real: bind solo en `127.0.0.1`; cuerpo por `Content-Length` enviado en dos paquetes; cuerpo de 65536 bytes aceptado; 413 por encima del límite; POST sin `Content-Length` recibe cuerpo vacío; 431 para cabeceras sin línea vacía);
 - `tests/test_body_bytes.sh` (socket real: cuerpo con bytes NUL leído completo por `body_byte`, incluido un NUL dividido en dos paquetes; `Transfer-Encoding` recibe 501 sin llamar al handler);
-- `tests/test_security.sh` (socket real, comprobaciones `SEC-*`: CR/LF en `Content-Type` no inyecta cabeceras; cabeceras de seguridad en 200 y 404; NUL en la línea de petición o en las cabeceras recibe 400 antes del timeout; un `throw` recibe 500 sin el detalle en la respuesta, con el detalle en stderr; archivo estático por encima de 16 MiB recibe 404; barras repetidas y barra final coinciden en rutas y estáticos).
+- `tests/test_security.sh` (socket real, comprobaciones `SEC-*`: un cliente que envía bytes poco a poco se cierra por el plazo total; `..` en la ruta estática recibe 400 y `..%2f` codificado recibe 404; CR/LF en `Content-Type` no inyecta cabeceras; cabeceras de seguridad en 200 y 404; NUL en la línea de petición o en las cabeceras recibe 400 antes del timeout; un `throw` recibe 500 sin el detalle en la respuesta, con el detalle en stderr; archivo estático por encima de 16 MiB recibe 404; barras repetidas y barra final coinciden en rutas y estáticos).
 
 Los scripts de socket usan un puerto aleatorio en el rango 20000-39999 y necesitan `ss` y `timeout`.
 
@@ -106,7 +107,7 @@ El script termina con estado 1 si alguna verificación falla. Última ejecución
 - **`Content-Length` no válido:** un valor que no es número (o que no se puede leer) recibe 400.
 - **Sin `Content-Length`:** el cuerpo queda vacío.
 - **Un cliente a la vez:** el servidor es secuencial, sin hilos.
-- **El tiempo de espera de inactividad es por lectura, no por conexión:** `idle_timeout` define `SO_RCVTIMEO`, así que limita la espera entre dos lecturas. No hay plazo total por conexión: un cliente que envía un byte cada pocos segundos mantiene ocupado el único servidor mientras siga enviando. Por defecto 5 s; cámbialo con `ofsweb.idle_timeout`; `0` lo desactiva.
+- **Dos tiempos de espera por conexión:** `idle_timeout` (por defecto 5 s) limita la espera entre dos lecturas. `total_timeout` (por defecto 30 s) limita la petición completa: un cliente que envía un byte a la vez se corta al pasar el plazo, así que no mantiene ocupado el único servidor indefinidamente. Ambos se desactivan con `0`.
 - **Sin cabeceras en la petición:** `Request` no tiene campo de cabeceras ni accesor para ellas. `Request.query` es la cadena sin procesar; no hay un helper para leerla por nombre.
 - **Errores de handler:** un `throw` recibe 500 con el texto genérico `Internal Server Error`, y el mensaje se escribe en stderr. Un fallo nativo (por ejemplo, un segmentation fault) no se captura y termina el proceso.
 - **Cabeceras de seguridad:** `Content-Security-Policy` no se envía, y las tres cabeceras anteriores no son configurables por la aplicación.

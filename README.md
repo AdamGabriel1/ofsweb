@@ -44,6 +44,7 @@ Full example: `examples/app.ofs` (routes `/`, `/api/users/:id`, `POST /api/echo`
 | `ofsweb.app()` | Creates the application (idle timeout 5 s, no static folder). |
 | `ofsweb.static_dir(app, dir)` | Static folder; an empty string disables it. |
 | `ofsweb.idle_timeout(app, secs)` | Seconds without data (per read) before an idle connection is closed; `0` disables the timeout. |
+| `ofsweb.total_timeout(app, secs)` | Total deadline, in seconds, to read a whole request (headers and body) on one connection; `0` disables it. Default 30 s. |
 | `ofsweb.get` / `ofsweb.post` / `ofsweb.on` | Route registration. |
 | `ofsweb.text` / `json` / `html` / `respond` | Response builders. |
 | `ofsweb.param(req, name)` | Route parameter value, or `""`. |
@@ -89,7 +90,7 @@ bash tests/run.sh             # test suite
 - `tests/test_idle.sh` (real socket: an idle connection is closed, and the next request gets 200);
 - `tests/test_http.sh` (real socket: bind on `127.0.0.1` only; body by `Content-Length` sent in two packets; 65536-byte body accepted; 413 above the limit; POST without `Content-Length` gets an empty body; 431 for headers without a blank line);
 - `tests/test_body_bytes.sh` (real socket: a body with NUL bytes is read whole through `body_byte`, including a NUL split across two packets; `Transfer-Encoding` gets 501 without calling the handler);
-- `tests/test_security.sh` (real socket, `SEC-*` checks: CR/LF in `Content-Type` does not inject a header; security headers on 200 and 404; NUL in the request line or headers gets 400 before the timeout; a `throw` gets 500 without the detail in the response, with the detail in stderr; static file above 16 MiB gets 404; repeated slashes and trailing slash match routes and static files).
+- `tests/test_security.sh` (real socket, `SEC-*` checks: a client that drips bytes is closed by the total deadline; `..` in the static path gets 400 and an encoded `..%2f` gets 404; CR/LF in `Content-Type` does not inject a header; security headers on 200 and 404; NUL in the request line or headers gets 400 before the timeout; a `throw` gets 500 without the detail in the response, with the detail in stderr; static file above 16 MiB gets 404; repeated slashes and trailing slash match routes and static files).
 
 The socket scripts use a random port in the 20000-39999 range and need `ss` and `timeout`.
 
@@ -106,7 +107,7 @@ The script exits with status 1 if any check fails. Last full run of this state (
 - **Invalid `Content-Length`:** a value that is not a number (or a request whose length cannot be read) gets 400.
 - **No `Content-Length`:** the body is empty.
 - **One client at a time:** the server is sequential, with no threads.
-- **Idle timeout is per read, not per connection:** `idle_timeout` sets `SO_RCVTIMEO`, so it limits the wait between two reads. There is no total deadline per connection: a client that sends one byte every few seconds keeps the single server busy for as long as it keeps sending. Default 5 s; change it with `ofsweb.idle_timeout`, `0` disables the timeout.
+- **Two timeouts per connection:** `idle_timeout` (default 5 s) limits the wait between two reads. `total_timeout` (default 30 s) limits the whole request: a client that drips one byte at a time is cut off when the deadline passes, so it cannot keep the single server busy indefinitely. Both can be disabled with `0`.
 - **No request headers:** `Request` has no headers field and there is no accessor for them. `Request.query` is the raw string; there is no helper to read it by name.
 - **Handler errors:** a `throw` gets 500 with the generic text `Internal Server Error`, and the message is written to stderr. A native failure (for example a segmentation fault) is not caught and ends the process.
 - **Security headers:** `Content-Security-Policy` is not sent, and the three headers above cannot be configured by the application.

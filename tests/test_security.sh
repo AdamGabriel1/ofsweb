@@ -137,4 +137,43 @@ else
   fail "SEC-L7 estatico //index.css (esperado 200)"
 fi
 
+# H-1: cliente que goteja um byte a cada 0,25 s (sem parar o ocioso de 3 s) nao
+# segura a conexao: o prazo total de 4 s fecha a conexao antes de 7 s.
+exec 3<>/dev/tcp/127.0.0.1/$port
+printf 'GET /hello HTTP/1.1\r\nX-Gota: ' >&3
+start=$(date +%s)
+closed=0
+for _ in $(seq 1 40); do
+  if ! printf 'a' >&3 2>/dev/null; then closed=1; break; fi
+  sleep 0.25
+done
+elapsed=$(( $(date +%s) - start ))
+exec 3<&-
+if [ "$closed" -eq 1 ] && [ "$elapsed" -le 7 ]; then
+  pass "H-1 cliente gotejando e fechado pelo prazo total (${elapsed}s)"
+else
+  fail "H-1 gotejamento (fechado=$closed apos ${elapsed}s; esperado fechar em ate 7 s)"
+fi
+
+# M-3 / L-1: segmento ".." no caminho estatico -> 400 (nunca arquivo fora de pub)
+resp=$(request 'GET /../tests/fixtures/pub/index.css HTTP/1.1\r\nHost: t\r\n\r\n')
+if [[ "$resp" == 'HTTP/1.1 400'* ]]; then
+  pass "M-3 caminho com .. -> 400"
+else
+  fail "M-3 caminho com .. (esperado 400; resposta: $(head -n 1 <<<"$resp"))"
+fi
+resp=$(request 'GET /hello/../index.css HTTP/1.1\r\nHost: t\r\n\r\n')
+if [[ "$resp" == 'HTTP/1.1 400'* ]]; then
+  pass "M-3 .. no meio do caminho -> 400"
+else
+  fail "M-3 .. no meio (esperado 400; resposta: $(head -n 1 <<<"$resp"))"
+fi
+# L-1: ".." codificado nao e decodificado: vira nome de arquivo inexistente (404)
+resp=$(request 'GET /..%2findex.css HTTP/1.1\r\nHost: t\r\n\r\n')
+if [[ "$resp" == 'HTTP/1.1 404'* ]] && ! grep -q 'Content-Type: text/css' <<<"$resp"; then
+  pass "L-1 ..%2f nao decodificado -> 404"
+else
+  fail "L-1 ..%2f (esperado 404; resposta: $(head -n 1 <<<"$resp"))"
+fi
+
 exit $status
