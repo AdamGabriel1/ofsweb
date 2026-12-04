@@ -11,3 +11,10 @@ reports/
 *.core
 ofscc
 build/
+
+# capturas do Playwright MCP (saida local, nao versionar)
+.playwright-mcp/
+
+# App de exemplo local (examples/tarefas): nao versionado
+examples/tarefas/
+*.db
