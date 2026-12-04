@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Site de exemplo — ofsweb</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header><h1>Site de exemplo</h1><p>Página institucional servida pelo ofsweb.</p></header>
+  <main>
+    <section>
+      <h2>Contato</h2>
+      <form id="contato">
+        <label>Nome <input name="nome" required maxlength="80"></label>
+        <label>Mensagem <textarea name="mensagem" required maxlength="500"></textarea></label>
+        <button type="submit">Enviar</button>
+      </form>
+      <p id="resultado" role="status"></p>
+    </section>
+  </main>
+  <footer><small>ofsweb</small></footer>
+  <script>
+    document.getElementById("contato").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const dados = Object.fromEntries(new FormData(e.target));
+      const r = await fetch("/api/contato", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(dados)
+      });
+      const j = await r.json();
+      document.getElementById("resultado").textContent = r.ok ? "Mensagem enviada." : (j.erro || "Erro.");
+    });
+  </script>
+</body>
+</html>

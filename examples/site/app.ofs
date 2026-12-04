@@ -1,0 +1,55 @@
+// Site de exemplo portado para o ofsweb: página estática + API de contato.
+// Rodar a partir da raiz do repositório:  ofs run examples/site/app.ofs  (porta 8081)
+attach {F:../../lib/ofsweb.ofs}
+
+extern vein ofs_str_len(s: obsidian) -> stone
+extern vein ofs_str_char_at(s: obsidian, index: stone) -> stone
+
+vein health(req: Request) -> Response {
+    return ofsweb.json(200, "{\"status\":\"ok\"}");
+}
+
+// Verifica se a chave "campo" aparece no texto (busca simples, sem regex).
+vein tem_campo(corpo: obsidian, campo: obsidian) -> bool {
+    forge chave = "\"" + campo + "\"";
+    forge n = ofs_str_len(corpo);
+    forge m = ofs_str_len(chave);
+    forge i = 0;
+    while (i + m <= n) {
+        forge j = 0;
+        forge casa = 1;
+        while (j < m) {
+            if (ofs_str_char_at(corpo, i + j) != ofs_str_char_at(chave, j)) {
+                casa = 0;
+                break;
+            }
+            j = j + 1;
+        }
+        if (casa == 1) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// Aceita JSON com "nome" e "mensagem" (strings). Valida presença e tamanho;
+// a validação é deliberadamente simples e roda antes de qualquer efeito.
+vein contato(req: Request) -> Response {
+    if (ofsweb.body_len(req) == 0) {
+        return ofsweb.json(400, "{\"erro\":\"corpo vazio\"}");
+    }
+    if (ofsweb.body_len(req) > 2048) {
+        return ofsweb.json(413, "{\"erro\":\"mensagem grande demais\"}");
+    }
+    if (!tem_campo(req.body, "nome") || !tem_campo(req.body, "mensagem")) {
+        return ofsweb.json(400, "{\"erro\":\"campos nome e mensagem sao obrigatorios\"}");
+    }
+    return ofsweb.json(201, "{\"recebido\":true}");
+}
+
+core main() {
+    forge app = ofsweb.app();
+    ofsweb.static_dir(app, "examples/site/public/");
+    ofsweb.get(app, "/api/health", health);
+    ofsweb.post(app, "/api/contato", contato);
+    ofsweb.serve(app, 8081);
+}
