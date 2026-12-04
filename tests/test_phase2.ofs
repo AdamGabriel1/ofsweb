@@ -1,0 +1,125 @@
+// Testes em processo da fase 2: cabecalhos, cookies, hooks, HEAD, OPTIONS, limites.
+attach {F:../lib/ofsweb.ofs}
+
+vein hello(req: Request) -> Response {
+    return ofsweb.text(200, "hello " + req.method);
+}
+
+vein post_only(req: Request) -> Response {
+    return ofsweb.text(201, "criado");
+}
+
+vein tag_before(req: Request) -> Response {
+    if (ofsweb.header(req, "x-bloqueia") == "sim") {
+        return ofsweb.text(403, "bloqueado");
+    }
+    return ofsweb.pass();
+}
+
+vein tag_after(req: Request, res: Response) -> Response {
+    res.extra = res.extra + "\r\nX-Tag: depois";
+    return res;
+}
+
+vein ver(req: Request) -> Response {
+    return ofsweb.text(200, "sid=" + ofsweb.cookie(req, "sid") + " tema=" + ofsweb.cookie(req, "tema"));
+}
+
+vein login(req: Request) -> Response {
+    forge r = ofsweb.text(200, "ok");
+    return ofsweb.set_cookie(r, "sid", "abc123");
+}
+
+vein logout(req: Request) -> Response {
+    return ofsweb.clear_cookie(ofsweb.text(200, "bye"), "sid");
+}
+
+core main() {
+    forge raw = "GET /hello?x=1 HTTP/1.1\r\nHost: exemplo\r\nX-Bloqueia:  nao \r\nCookie: sid=abc123; tema=escuro\r\n\r\n";
+    forge req = ofsweb.parse(raw);
+    echo("header host=" + ofsweb.header(req, "Host"));
+    echo("header X-Bloqueia=[" + ofsweb.header(req, "x-bloqueia") + "]");
+    echo("header ausente=[" + ofsweb.header(req, "nao-existe") + "]");
+    echo("cookie sid=" + ofsweb.cookie(req, "sid"));
+    echo("cookie tema=" + ofsweb.cookie(req, "tema"));
+    echo("cookie ausente=[" + ofsweb.cookie(req, "x") + "]");
+
+    forge a = ofsweb.app();
+    ofsweb.get(a, "/hello", hello);
+    ofsweb.post(a, "/only", post_only);
+    ofsweb.get(a, "/ver", ver);
+    ofsweb.get(a, "/login", login);
+    ofsweb.get(a, "/logout", logout);
+    ofsweb.before(a, tag_before);
+    ofsweb.after(a, tag_after);
+
+    // HEAD usa a rota GET; a resposta nao traz corpo, mas o Content-Length e o do GET
+    forge head = ofsweb.dispatch(a, ofsweb.parse("HEAD /hello HTTP/1.1\r\n\r\n"));
+    echo("HEAD status=" + head.status);
+    forge head_text = ofsweb.serialize_head(head);
+    echo("HEAD sem corpo=" + (ofs_str_len(head_text) > 0 && ofs_str_len(ofsweb.serialize(head)) > ofs_str_len(head_text)));
+
+    // OPTIONS sem rota explicita: 204 com Allow
+    forge opt = ofsweb.dispatch(a, ofsweb.parse("OPTIONS /hello HTTP/1.1\r\n\r\n"));
+    echo("OPTIONS status=" + opt.status + " allow=" + opt.allow);
+
+    // 405 inclui HEAD (porque GET existe) e OPTIONS
+    forge m = ofsweb.dispatch(a, ofsweb.parse("DELETE /hello HTTP/1.1\r\n\r\n"));
+    echo("405 allow=" + m.allow);
+
+    // before com early return: o roteamento nao roda, mas o after roda
+    forge blk = ofsweb.dispatch(a, ofsweb.parse("GET /hello HTTP/1.1\r\nX-Bloqueia: sim\r\n\r\n"));
+    echo("bloqueado status=" + blk.status + " body=" + blk.body + " extra=" + blk.extra);
+
+    // after acrescenta cabecalho em toda resposta, inclusive 404
+    forge nf = ofsweb.dispatch(a, ofsweb.parse("GET /nada HTTP/1.1\r\n\r\n"));
+    echo("404 extra=" + nf.extra);
+
+    // cookies: Set-Cookie com atributos; valor invalido nao grava nada
+    echo(ofsweb.serialize(ofsweb.dispatch(a, ofsweb.parse("GET /login HTTP/1.1\r\n\r\n"))));
+    forge bad = ofsweb.set_cookie(ofsweb.text(200, "x"), "sid", "a;b=c");
+    echo("cookie invalido extra=[" + bad.extra + "]");
+    echo(ofsweb.serialize(ofsweb.dispatch(a, ofsweb.parse("GET /logout HTTP/1.1\r\n\r\n"))));
+
+    echo(ofsweb.dispatch(a, ofsweb.parse("GET /ver HTTP/1.1\r\nCookie: sid=42; tema=claro\r\n\r\n")).body);
+
+    // limites por aplicacao
+    forge lim = ofsweb.app();
+    ofsweb.limits(lim, 100, 0);
+    echo("limites hdr=" + lim.hdr_s + " body=" + lim.body_s);
+    ofsweb.limits(lim, 0, 10);
+    echo("limites hdr=" + lim.hdr_s + " body=" + lim.body_s);
+    echo("host padrao=" + ofsweb.app().host);
+
+    // Content-Security-Policy por aplicacao (inclui 404); politica com CR/LF e ignorada
+    forge sec = ofsweb.app();
+    ofsweb.content_security_policy(sec, "default-src 'self'");
+    echo(ofsweb.serialize(ofsweb.dispatch(sec, ofsweb.parse("GET /x HTTP/1.1\r\n\r\n"))));
+    ofsweb.content_security_policy(sec, "a\r\nSet-Cookie: x=1");
+    echo("csp invalida=[" + sec.csp + "]");
+
+    // Sessoes em memoria: primeira requisicao cria, a segunda (com o cookie) reaproveita
+    forge sapp = ofsweb.app();
+    forge s1 = ofsweb.session(sapp, ofsweb.parse("GET / HTTP/1.1\r\n\r\n"));
+    echo("sessao nova fresh=" + s1.fresh + " tamanho sid=" + ofs_str_len(s1.sid));
+    ofsweb.session_set(sapp, s1, "usuario", "ana");
+    ofsweb.session_set(sapp, s1, "usuario", "bia");
+    echo("sessao valor=" + ofsweb.session_get(sapp, s1, "usuario") + " ausente=[" + ofsweb.session_get(sapp, s1, "x") + "]");
+    forge s2 = ofsweb.session(sapp, ofsweb.parse("GET / HTTP/1.1\r\nCookie: ofs_sid=" + s1.sid + "\r\n\r\n"));
+    echo("sessao reaproveitada fresh=" + s2.fresh + " valor=" + ofsweb.session_get(sapp, s2, "usuario"));
+    forge sc = ofsweb.serialize(ofsweb.session_cookie(s1, ofsweb.text(200, "ok")));
+    echo("sessao com cookie: emitido=" + ofs_str_contains(sc, "Set-Cookie: ofs_sid=" + s1.sid + "; Path=/; HttpOnly; SameSite=Lax"));
+    forge s3 = ofsweb.session(sapp, ofsweb.parse("GET / HTTP/1.1\r\nCookie: ofs_sid=nao-existe\r\n\r\n"));
+    echo("sid desconhecido gera nova fresh=" + s3.fresh);
+    forge gone = ofsweb.session_end(sapp, s1, ofsweb.text(200, "bye"));
+    echo("apos encerrar valor=[" + ofsweb.session_get(sapp, s1, "usuario") + "] expira=" + ofsweb.header(ofsweb.parse("X: y\r\n\r\n"), "x") + gone.extra);
+
+    // formularios e validacao
+    forge fp = ofsweb.parse("POST /f HTTP/1.1\r\nContent-Length: 40\r\n\r\nnome=Ana+Silva&email=a%40b.com&idade=-7&x=%zz");
+    echo("form nome=[" + ofsweb.form(fp, "nome") + "] email=[" + ofsweb.form(fp, "email") + "] idade=[" + ofsweb.form(fp, "idade") + "]");
+    echo("form x=[" + ofsweb.form(fp, "x") + "] ausente=[" + ofsweb.form(fp, "q") + "]");
+    echo("url_decode=[" + ofsweb.url_decode("a%2Bb%20c%3D%3F") + "]");
+    echo("is_int 42=" + ofsweb.is_int("42") + " -7=" + ofsweb.is_int("-7") + " 4a=" + ofsweb.is_int("4a") + " vazio=" + ofsweb.is_int("") + " sinal=" + ofsweb.is_int("-"));
+    echo("len_between 3..5: ana=" + ofsweb.len_between("ana", 3, 5) + " ab=" + ofsweb.len_between("ab", 3, 5));
+    echo("email ana@x.com=" + ofsweb.is_email_like("ana@x.com") + " sem-arroba=" + ofsweb.is_email_like("anax.com") + " dois-arrobas=" + ofsweb.is_email_like("a@b@c.com") + " sem-ponto=" + ofsweb.is_email_like("a@bcom"));
+}

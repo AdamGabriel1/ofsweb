@@ -45,9 +45,9 @@ namespace sock {
         }
     }
 
-    // Socket TCP IPv4 ligado a 127.0.0.1:port, com SO_REUSEADDR e backlog.
-    // Devolve o fd do servidor, ou -1 em erro.
-    vein tcp_listen(port: stone, backlog: stone) -> stone {
+    // Socket TCP IPv4 ligado a host:port (host = IPv4 literal), com SO_REUSEADDR e backlog.
+    // Devolve o fd do servidor, ou -1 em erro (inclui host invalido).
+    vein tcp_listen(host: obsidian, port: stone, backlog: stone) -> stone {
         fracture {
             forge s = socket(2, 1, 0) as stone;
             if (s < 0) { return -1; }
@@ -56,8 +56,13 @@ namespace sock {
             setsockopt(s as i32, 1, 2, one, 4);
             forge addr: *stone = ofs_alloc(16);
             forge port_net = port_be(port);
-            // inet_addr("127.0.0.1") devolve in_addr_t (u32) como i32: mascara para 64 bits.
-            forge ip_net = (inet_addr("127.0.0.1") as stone) & 4294967295;
+            // inet_addr devolve in_addr_t (u32) como i32: mascara para 64 bits.
+            // Texto invalido vira 4294967295 (INADDR_NONE).
+            forge ip_net = (inet_addr(host) as stone) & 4294967295;
+            if (ip_net == 4294967295) {
+                close(s as i32);
+                return -1;
+            }
             *addr = 2 + (port_net * 65536) + (ip_net * 4294967296);
             if (bind(s as i32, addr as *stone, 16) != 0) {
                 close(s as i32);

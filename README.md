@@ -8,10 +8,10 @@ HTTP microframework for [OFS](https://github.com/Samwns/Obsidian-Fault-Script) (
 - Static files from a folder (`static_dir`), GET only, up to 16 MiB per file (larger files return 404).
 - Request parser (method, path, raw query, body).
 - Socket layer in `lib/ofsweb_sock.ofs`: calls the libc socket functions through `attach {xenolith:...}`. It does not use the OFS `net` module.
-- Sequential server (one connection at a time), bound to `127.0.0.1` only, `Connection: close`, idle timeout per connection read.
+- Sequential `serve` (one connection at a time) or `serve_pool` (N threads, native build), bound to `127.0.0.1` by default, HTTP/1.1 keep-alive, idle timeout per connection read.
 - Request body read as bytes by `Content-Length` (limit 64 KiB, 413 above it). `req.body` is a string cut at the first NUL byte; for binary data use `body_byte` and `body_len`.
 - Request headers read up to the blank line (limit 8192 bytes, 431 above it). A NUL byte in the request line or the headers gets 400.
-- `Transfer-Encoding` in the request gets 501 without calling the handler (chunked bodies are not decoded).
+- `Transfer-Encoding: chunked` is decoded; other codings get 501 without calling the handler.
 - Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
 - A `throw` in a handler becomes a generic 500 response; the message goes to stderr.
 
@@ -89,7 +89,7 @@ bash tests/run.sh             # test suite
 - `tests/test_must.ofs` (json_str, dotfiles and static-file rules, compared with `tests/expected_must.txt`);
 - `tests/test_idle.sh` (real socket: an idle connection is closed, and the next request gets 200);
 - `tests/test_http.sh` (real socket: bind on `127.0.0.1` only; body by `Content-Length` sent in two packets; 65536-byte body accepted; 413 above the limit; POST without `Content-Length` gets an empty body; 431 for headers without a blank line);
-- `tests/test_body_bytes.sh` (real socket: a body with NUL bytes is read whole through `body_byte`, including a NUL split across two packets; `Transfer-Encoding` gets 501 without calling the handler);
+- `tests/test_body_bytes.sh` (real socket: a body with NUL bytes is read whole through `body_byte`, including a NUL split across two packets; `Transfer-Encoding` chunked is decoded and calls the handler);
 - `tests/test_security.sh` (real socket, `SEC-*` checks: a client that drips bytes is closed by the total deadline; `..` in the static path gets 400 and an encoded `..%2f` gets 404; CR/LF in `Content-Type` does not inject a header; security headers on 200 and 404; NUL in the request line or headers gets 400 before the timeout; a `throw` gets 500 without the detail in the response, with the detail in stderr; static file above 16 MiB gets 404; repeated slashes and trailing slash match routes and static files).
 
 The socket scripts use a random port in the 20000-39999 range and need `ss` and `timeout`.
@@ -98,17 +98,18 @@ The script exits with status 1 if any check fails. Last full run of this state (
 
 ## Known limitations (current state)
 
-- **Bind address:** `serve` listens only on `127.0.0.1`. There is no option to choose another address.
-- **Fixed limits:** the header limit (8192 bytes), the body limit (65536 bytes) and the static-file limit (16 MiB) are internal constants in `lib/ofsweb.ofs` (`hdr_max`, `body_max`, `static_max`). The application cannot change them yet.
+- **Bind address:** `serve` listens on `127.0.0.1` by default. `listen_host` changes it (IPv4 literal); with `0.0.0.0` it is reachable from the network.
+- **Limits:** the header (8192 bytes by default) and body (65536 bytes by default) limits are set with `limits`. The static-file limit (16 MiB) is still fixed (`static_max`).
 - **Headers up to 8192 bytes:** a request whose header block (through the blank line) does not finish within 8192 bytes gets 431. Bytes after the blank line count towards the body only.
 - **Body up to 64 KiB:** a `Content-Length` above 65536 gets 413 right after the headers are read, without reading the body. A client that is still sending may see the connection reset instead of the response.
 - **NUL bytes:** a NUL byte in the request line or in the headers gets 400. In the body, NUL is allowed and read by `body_byte`, but `req.body` (the string) still ends at the first NUL.
-- **Transfer-Encoding:** a request with `Transfer-Encoding` gets 501 and the handler is not called. Chunked bodies are not decoded.
+- **Transfer-Encoding:** `chunked` is decoded (hex size, extensions ignored, data across packets). Other codings get 501 without calling the handler.
 - **Invalid `Content-Length`:** a value that is not a number (or a request whose length cannot be read) gets 400.
 - **No `Content-Length`:** the body is empty.
-- **One client at a time:** the server is sequential, with no threads.
+- **Threads:** `serve` is sequential. `serve_pool(app, port, workers)` uses `workers` plumes and needs `ofs build` (native); under `ofs run` the accept loop never returns.
 - **Two timeouts per connection:** `idle_timeout` (default 5 s) limits the wait between two reads. `total_timeout` (default 30 s) limits the whole request: a client that drips one byte at a time is cut off when the deadline passes, so it cannot keep the single server busy indefinitely. Both can be disabled with `0`.
-- **No request headers:** `Request` has no headers field and there is no accessor for them. `Request.query` is the raw string; there is no helper to read it by name.
+- **Chunked bodies:** `Transfer-Encoding: chunked` is decoded (hex size, extensions ignored, bodies split across packets). The decoded body is limited by `limits`; raw bytes count against the header+body buffer.
+- **Headers:** `header(req, "Name")` reads any request header (case-insensitive). `Request.query` is still the raw string.
 - **Handler errors:** a `throw` gets 500 with the generic text `Internal Server Error`, and the message is written to stderr. A native failure (for example a segmentation fault) is not caught and ends the process.
 - **Security headers:** `Content-Security-Policy` is not sent, and the three headers above cannot be configured by the application.
 - **Static files:**
@@ -121,4 +122,27 @@ The script exits with status 1 if any check fails. Last full run of this state (
   - files larger than 16 MiB (16777216 bytes) return 404 without being read; smaller files are read whole into memory for each request.
 - **Paths:** route matching ignores empty segments and a trailing slash. Static paths keep repeated slashes, which the file system treats as equivalent.
 - **Malformed request line:** responds 400.
-- **Not implemented:** `HEAD`, `OPTIONS`, HTTPS, cookies, sessions, middleware, keep-alive, chunked requests, regex routes.
+- **Not implemented:** HTTPS, pipelining (a second request in the same packet closes the connection), chunked trailers, regex routes, and sessions outside memory (they are lost on restart). Other `Transfer-Encoding` codings respond 501.
+
+## Phase 2 additions
+
+- **Request headers:** `header(req, "Name")`, case-insensitive.
+- **Cookies:** `cookie(req, "name")` reads the `Cookie` header; `set_cookie(res, name, value)` adds `Set-Cookie` with `Path=/; HttpOnly; SameSite=Lax`; `clear_cookie(res, name)` removes it. Names and values accept only `A-Za-z0-9_.-`; others are ignored.
+- **Hooks:** `before(app, h)` runs before routing; return `ofsweb.pass()` to continue or a response to short-circuit. `after(app, h)` runs on every response, including 404 and 405.
+- **HEAD:** uses the GET route and responds without a body, with the same `Content-Length`.
+- **OPTIONS:** without an explicit route, responds 204 with `Allow`. `Allow` includes `HEAD` when GET exists, and `OPTIONS`.
+- **Per-app limits and host:** `limits(app, headers, body)` and `listen_host(app, "127.0.0.1")`. An invalid host makes `serve` return 2.
+
+- **Content-Security-Policy:** `content_security_policy(app, policy)` sends the header in every dispatched response (404 and 405 included).
+
+Tests: `tests/test_phase2.ofs` (in-process) and `tests/test_phase2.sh` (sockets). `tests/run.sh` passes the full suite.
+
+## Phase 2, part 2
+
+- **Keep-alive:** HTTP/1.1 keeps the connection open unless the request sends `Connection: close`; HTTP/1.0 closes unless it sends `Connection: keep-alive`. A request followed by extra bytes in the same packet closes the connection.
+- **Sessions (in memory):** `session(app, req)` returns a `SessionRef` (cookie `ofs_sid`, 128 random bits); `session_get`, `session_set`, `session_end` and `session_cookie(s, res)` (adds `Set-Cookie` only for new sessions). The store is protected by a `clasp` lock and keeps at most `sess_max` (1000) sessions.
+- **Forms:** `form(req, "name")` reads urlencoded bodies; `url_decode(s)`. Bytes outside printable ASCII decode to `?` (multi-byte UTF-8 in `%XX` is not reconstructed).
+- **Validation:** `is_int(s)`, `len_between(s, lo, hi)`, `is_email_like(s)` (light check, not RFC 5322).
+- **Concurrency:** `serve_pool(app, port, workers)`, native build only (`ofs build`). Handlers must be thread-safe.
+
+Tests: `tests/test_phase2.ofs`, `tests/test_phase2.sh` (includes keep-alive, pipelining and `serve_pool`).
