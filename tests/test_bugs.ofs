@@ -1,0 +1,46 @@
+attach {F:../lib/ofsweb.ofs}
+
+// Reproducoes de bugs. Cada linha impressa e o comportamento ESPERADO
+// (ver tests/expected_bugs.txt). Enquanto o bug existir, a suite falha.
+
+vein yn(b: bool) -> obsidian {
+    if (b) { return "true"; }
+    return "false";
+}
+
+vein contains(s: obsidian, sub: obsidian) -> bool {
+    forge n = ofs_str_len(s);
+    forge m = ofs_str_len(sub);
+    forge i: stone = 0;
+    while (i + m <= n) {
+        if (ofs_str_eq(ofs_str_substr(s, i, m), sub)) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+vein hello_post(req: Request) -> Response {
+    return ofsweb.text(200, "x");
+}
+
+core main() {
+    // BUG-01: sem versao HTTP, o alvo engole os cabecalhos (parse, sp2 busca no raw inteiro).
+    echo("BUG-01a path=[" + ofsweb.parse("GET /hello\r\nHost: t\r\n\r\n").path + "]");
+    echo("BUG-01b path=[" + ofsweb.parse("GET /hello\r\n\r\n").path + "]");
+
+    // BUG-02: reason() nao conhece 403 e devolve "Unknown".
+    echo("BUG-02 reason(403)=[" + ofsweb.reason(403) + "]");
+
+    // BUG-03: GET de um diretorio (sem barra) responde 200 com corpo vazio.
+    forge a = ofsweb.app();
+    ofsweb.static_dir(a, "./");
+    echo("BUG-03 GET /lib status=" + ofs_stone_to_obsidian(ofsweb.dispatch(a, ofsweb.parse("GET /lib HTTP/1.1\r\n\r\n")).status));
+
+    // BUG-04: has_dotdot recusa qualquer ".." no nome, nao so segmento de caminho.
+    echo("BUG-04 has_dotdot(v1..2.txt)=" + yn(ofsweb.has_dotdot("v1..2.txt")));
+
+    // BUG-05: 405 deve trazer o cabecalho Allow (RFC 9110, 15.5.6).
+    forge b = ofsweb.app();
+    ofsweb.post(b, "/x", hello_post);
+    echo("BUG-05 405 has Allow=" + yn(contains(ofsweb.serialize(ofsweb.dispatch(b, ofsweb.parse("GET /x HTTP/1.1\r\n\r\n"))), "Allow: POST")));
+}

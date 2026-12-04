@@ -1,0 +1,19 @@
+# Copie para team.toml na raiz do projeto alvo (`team init` faz isso).
+# Chaves de API NÃO devem ficar aqui: use ANTHROPIC_API_KEY no ambiente.
+[team]
+# auto: usa ANTHROPIC_API_KEY se existir; senão o CLI `claude` (sua sessão do Claude Code).
+# Valores: auto | anthropic | claude-cli | mock
+provider = "auto"
+model_fast = "claude-haiku-5-5"    # padrão para todos os agentes
+model_deep = "claude-sonnet-5-5"   # só em etapas de raciocínio profundo (arquitetura, causa raiz complexa)
+max_parallelism = 3
+max_attempts = 2
+max_turns = 6                      # turnos de consulta ao projeto por tarefa
+command_timeout_s = 120
+reports_dir = "reports"
+# Quality gates executados ao fim de cada run (sem shell, um comando por item).
+# Exemplo: validation_commands = ["pytest -q", "ruff check ."]
+validation_commands = ["bash tests/run.sh", "bash -n scripts/instalar-ofs.sh"]
+# Memória entre execuções: registros em .team/memory.jsonl, recuperados por relevância ao pedido.
+memory_enabled = true
+memory_max_entries = 5

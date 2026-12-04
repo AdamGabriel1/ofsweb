@@ -1,0 +1,123 @@
+# ofsweb
+
+Microframework HTTP para [OFS](https://github.com/Samwns/Obsidian-Fault-Script) (MVP).
+
+- Roteamento por método e padrão, com parâmetros (`/api/users/:id`). Vence a primeira rota que casa; caminho que casa com outro método responde 405 com o cabeçalho `Allow`. A rota ignora barras repetidas e barra final (`//hello` e `/hello/` casam `/hello`).
+- Respostas `text`, `json`, `html` e `respond` (status e tipo MIME livres).
+- `json_str` escapa texto para uso dentro de string JSON (não adiciona as aspas externas).
+- Arquivos estáticos a partir de uma pasta (`static_dir`), apenas em GET, até 16 MiB por arquivo (arquivos maiores respondem 404).
+- Parser de requisição (método, caminho, query bruta, corpo).
+- Camada de socket em `lib/ofsweb_sock.ofs`: chama as funções de socket da libc por `attach {xenolith:...}`. Não usa o módulo `net` do OFS.
+- Servidor sequencial (uma conexão por vez), preso a `127.0.0.1`, `Connection: close`, timeout ocioso por leitura de cada conexão.
+- Corpo da requisição lido como bytes por `Content-Length` (teto de 64 KiB; acima disso, 413). `req.body` é string cortada no primeiro byte NUL; para dados binários use `body_byte` e `body_len`.
+- Cabeçalhos lidos até a linha vazia (teto de 8192 bytes; acima disso, 431). Byte NUL na linha de requisição ou nos cabeçalhos responde 400.
+- `Transfer-Encoding` na requisição responde 501 sem chamar o handler (corpo em chunked não é decodificado).
+- Toda resposta leva `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` e `Referrer-Policy: no-referrer`.
+- Um `throw` em handler vira resposta 500 genérica; a mensagem vai para o stderr.
+
+## Uso
+
+Os caminhos em `attach` são relativos ao arquivo que contém o `attach`.
+
+```ofs
+attach {F:lib/ofsweb.ofs}
+
+vein get_user(req: Request) -> Response {
+    return ofsweb.json(200, "{\"id\":\"" + ofsweb.json_str(ofsweb.param(req, "id")) + "\"}");
+}
+
+core main() {
+    forge app = ofsweb.app();
+    ofsweb.static_dir(app, "public/");
+    ofsweb.idle_timeout(app, 5);
+    ofsweb.get(app, "/api/users/:id", get_user);
+    ofsweb.serve(app, 8080);
+}
+```
+
+Exemplo completo: `examples/app.ofs` (rotas `/`, `/api/users/:id`, `POST /api/echo` e arquivos estáticos). Execute a partir da raiz do repositório, porque `static_dir` usa caminho relativo ao diretório de trabalho e a pasta `public/` não é versionada.
+
+### API usada
+
+| Função | Finalidade |
+|--------|------------|
+| `ofsweb.app()` | Cria a aplicação (timeout ocioso de 5 s, sem pasta estática). |
+| `ofsweb.static_dir(app, dir)` | Pasta estática; string vazia desliga. |
+| `ofsweb.idle_timeout(app, secs)` | Segundos sem dados (por leitura) antes de fechar uma conexão ociosa; `0` desliga o timeout. |
+| `ofsweb.get` / `ofsweb.post` / `ofsweb.on` | Registro de rotas. |
+| `ofsweb.text` / `json` / `html` / `respond` | Construtores de resposta. |
+| `ofsweb.param(req, name)` | Valor de parâmetro de rota, ou `""`. |
+| `ofsweb.json_str(s)` | Escape de string para JSON. |
+| `ofsweb.body_len(req)` | Tamanho do corpo em bytes (o `Content-Length` informado pelo cliente). |
+| `ofsweb.body_byte(req, i)` | Byte `i` do corpo como 0..255, ou -1 fora de `0..body_len-1`. Funciona com bytes NUL. |
+| `ofsweb.serve(app, port)` | Inicia o loop do servidor em `127.0.0.1` (retorna 2 se não conseguir abrir a porta). |
+
+O corpo da requisição está disponível em duas formas:
+
+- `req.body` é uma string cortada no `Content-Length` informado pelo cliente, mas termina no primeiro byte NUL (semântica de `obsidian`). Por isso pode ser menor que o corpo.
+- `ofsweb.body_len(req)` e `ofsweb.body_byte(req, i)` leem o corpo completo como bytes, NUL incluído. Use-os para dados binários ou corpos que podem conter NUL.
+
+Os cabeçalhos da requisição não são expostos aos handlers (ver limitações).
+
+## Requisitos
+
+- O `ofs` (CLI) do repositório da linguagem OFS e a runtime `magma.o`.
+- Se o `ofs` não estiver no `PATH`, carregue o ambiente gerado pelo instalador local (`~/.local/bin/ofs.env`, que define `OFSCC`, `OFS_RUNTIME` e `OFS_STDLIB`):
+
+```bash
+set -a; . ~/.local/bin/ofs.env; set +a
+```
+
+- `ss` (iproute2), `timeout` (coreutils) e bash, usados pelos testes de socket.
+
+## Executar
+
+```bash
+ofs run examples/app.ofs      # sobe em http://127.0.0.1:8080
+bash tests/run.sh             # suite de testes
+```
+
+`OFS` sobrescreve o binário `ofs` usado pelos testes (padrão: `ofs` do `PATH`).
+
+### Testes
+
+`tests/run.sh` executa, nesta ordem:
+
+- `tests/test_core.ofs` (roteamento, parser, serialização; regressão, comparada com `tests/expected.txt`);
+- `tests/test_bugs.ofs` (bugs BUG-01 a BUG-05, comparados com `tests/expected_bugs.txt`);
+- `tests/test_must.ofs` (json_str, dotfiles e regras de arquivos estáticos, comparados com `tests/expected_must.txt`);
+- `tests/test_idle.sh` (socket real: conexão ociosa é fechada e a requisição seguinte recebe 200);
+- `tests/test_http.sh` (socket real: bind só em `127.0.0.1`; corpo por `Content-Length` enviado em dois pacotes; corpo de 65536 bytes aceito; 413 acima do teto; POST sem `Content-Length` recebe corpo vazio; 431 para cabeçalhos sem linha vazia);
+- `tests/test_body_bytes.sh` (socket real: corpo com bytes NUL lido inteiro por `body_byte`, incluindo NUL dividido em dois pacotes; `Transfer-Encoding` recebe 501 sem chamar o handler);
+- `tests/test_security.sh` (socket real, checagens `SEC-*`: CR/LF em `Content-Type` não injeta cabeçalho; cabeçalhos de segurança em 200 e 404; NUL na linha de requisição ou nos cabeçalhos recebe 400 antes do timeout; `throw` recebe 500 sem o detalhe na resposta, com o detalhe no stderr; arquivo estático acima de 16 MiB recebe 404; barras repetidas e barra final casam rotas e estáticos).
+
+Os scripts de socket usam porta sorteada na faixa 20000-39999 e precisam de `ss` e `timeout`.
+
+O script termina com status 1 se alguma verificação falhar. Última execução completa deste estado (2026-12-04): todas as verificações imprimiram PASS e o status de saída foi 0.
+
+## Limitações conhecidas (estado atual)
+
+- **Endereço de escuta:** `serve` escuta somente em `127.0.0.1`. Não há opção para escolher outro endereço.
+- **Limites fixos:** o teto de cabeçalhos (8192 bytes), o teto de corpo (65536 bytes) e o teto de arquivo estático (16 MiB) são constantes internas de `lib/ofsweb.ofs` (`hdr_max`, `body_max`, `static_max`). A aplicação ainda não consegue alterá-los.
+- **Cabeçalhos até 8192 bytes:** uma requisição cujo bloco de cabeçalhos (até a linha vazia) não termina dentro de 8192 bytes recebe 431. Os bytes depois da linha vazia contam apenas para o corpo.
+- **Corpo até 64 KiB:** um `Content-Length` acima de 65536 recebe 413 logo após a leitura dos cabeçalhos, sem ler o corpo. Um cliente que ainda esteja enviando pode ver a conexão resetada em vez da resposta.
+- **Bytes NUL:** NUL na linha de requisição ou nos cabeçalhos recebe 400. No corpo, NUL é aceito e lido por `body_byte`, mas `req.body` (a string) continua terminando no primeiro NUL.
+- **Transfer-Encoding:** requisição com `Transfer-Encoding` recebe 501 e o handler não é chamado. Corpo em chunked não é decodificado.
+- **`Content-Length` inválido:** valor que não é número (ou que não pode ser lido) recebe 400.
+- **Sem `Content-Length`:** o corpo fica vazio.
+- **Um cliente por vez:** o servidor é sequencial, sem threads.
+- **Timeout ocioso é por leitura, não por conexão:** `idle_timeout` define `SO_RCVTIMEO`, então limita a espera entre duas leituras. Não há prazo total por conexão: um cliente que envia um byte a cada poucos segundos mantém o único servidor ocupado enquanto continuar enviando. Padrão de 5 s; altere com `ofsweb.idle_timeout`, `0` desliga o timeout.
+- **Sem cabeçalhos na requisição:** `Request` não tem campo de cabeçalhos nem acessor para eles. `Request.query` é a string bruta; não há helper para lê-la por nome.
+- **Erros de handler:** um `throw` recebe 500 com o texto genérico `Internal Server Error`, e a mensagem é escrita no stderr. Uma falha nativa (por exemplo, segmentation fault) não é capturada e encerra o processo.
+- **Cabeçalhos de segurança:** `Content-Security-Policy` não é enviado, e os três cabeçalhos acima não são configuráveis pela aplicação.
+- **Arquivos estáticos:**
+  - apenas `GET`;
+  - caminho terminado em `/` vira `index.html`;
+  - só são servidas as extensões `.html`, `.css`, `.js`, `.json`, `.svg` e `.png`; as demais respondem 404;
+  - qualquer segmento do caminho que começa com `.` (dotfiles, `.git/`) responde 404;
+  - segmento `..` responde 400;
+  - diretórios respondem 404;
+  - arquivos maiores que 16 MiB (16777216 bytes) respondem 404 sem serem lidos; arquivos menores são lidos inteiros na memória a cada requisição.
+- **Caminhos:** o casamento de rotas ignora segmentos vazios e a barra final. Nos estáticos, barras repetidas são mantidas, pois o sistema de arquivos as trata como equivalentes.
+- **Linha de requisição malformada:** responde 400.
+- **Não implementado:** `HEAD`, `OPTIONS`, HTTPS, cookies, sessões, middleware, keep-alive, requisições em chunked e rotas por regex.

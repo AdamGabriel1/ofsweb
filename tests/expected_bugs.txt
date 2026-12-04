@@ -1,0 +1,6 @@
+BUG-01a path=[/hello]
+BUG-01b path=[/hello]
+BUG-02 reason(403)=[Forbidden]
+BUG-03 GET /lib status=404
+BUG-04 has_dotdot(v1..2.txt)=false
+BUG-05 405 has Allow=true
