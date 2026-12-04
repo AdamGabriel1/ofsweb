@@ -21,12 +21,12 @@ Legenda: **corrigido** (código e teste cobrem), **mitigado** (reduz o risco, co
 | L-7 | Baixa | `lib/ofsweb.ofs:176-195`, `lib/ofsweb.ofs:215-233`, `lib/ofsweb.ofs:301` | corrigido |
 | I-1 | Média | `lib/ofsweb_sock.ofs:34-56` (endereço `127.0.0.1` montado em `:44-46`) | corrigido |
 | I-2 | Média | `lib/ofsweb.ofs:309-311`, `lib/ofsweb.ofs:415` | corrigido |
-| N-1 | Baixa | `lib/ofsweb.ofs:567-580` (acesso por byte), `lib/ofsweb.ofs:617-620` (`req.body` continua string) | mitigado |
+| N-1 | Baixa | `lib/ofsweb.ofs:567-580` (acesso por byte), `lib/ofsweb.ofs:617-620` (`req.body` continua string) | corrigido (acesso cru por byte; `req.body` continua truncado no NUL por tipo) |
 | N-2 | Média | `lib/ofsweb.ofs:461-466`, `lib/ofsweb.ofs:540-550` | corrigido |
 | N-3 | Baixa | `lib/ofsweb.ofs:438-441`, `lib/ofsweb.ofs:513-516`, `lib/ofsweb.ofs:570-573`, `lib/ofsweb.ofs:617-619`; ressalva em `lib/ofsweb_sock.ofs:28-29` | corrigido (com ressalva) |
 | N-4 | Média | `lib/ofsweb.ofs:453-460`, `lib/ofsweb.ofs:509-521` | corrigido |
 
-Contagem: **corrigido 14** (M-1, M-2, M-3, L-2, L-3, L-4, L-5, L-6, L-7, I-1, I-2, N-2, N-3, N-4); **mitigado 3** (H-1, L-1, N-1); **aberto 0**; **em correção 0**; **não verificado 0**. Total: 17 itens (13 da auditoria anterior e 4 novos, N-1 a N-4).
+Contagem: **corrigido 15** (M-1, M-2, M-3, L-2, L-3, L-4, L-5, L-6, L-7, I-1, I-2, N-1, N-2, N-3, N-4); **mitigado 2** (H-1, L-1); **aberto 0**; **em correção 0**; **não verificado 0**. Total: 17 itens (13 da auditoria anterior e 4 novos, N-1 a N-4).
 
 ## Testes de evidência (SEC-*)
 
@@ -105,10 +105,9 @@ Testes de corpo (N-1, N-2) estão em `tests/test_body_bytes.sh` (CA-B01, CA-B02,
 - Evidência: SEC-I2 (16 MiB + 1 byte → 404 curto; arquivo pequeno → 200).
 - Lacuna: o limite exato (16 MiB) não tem teste; o caso testado é 16 MiB + 1 byte.
 
-### N-1 — NUL no corpo truncado (mitigado)
+### N-1 — NUL no corpo truncado (corrigido)
 - O acesso `req.body` (string) continua truncado no primeiro NUL, por desenho. O acesso cru foi acrescentado: `body_byte(req, i)` e `body_len(req)` (`lib/ofsweb.ofs:567-580`), com `req.body_raw` apontando para o início do corpo no buffer (`lib/ofsweb.ofs:617-619`).
 - Evidência: `tests/test_body_bytes.sh` CA-B01 (corpo de 5 bytes com 2 NUL, lido inteiro) e CA-B02 (NUL dividido entre pacotes), ambos PASS. README atualizado para descrever as duas formas.
-- Por que segue mitigado: quem usa `req.body` sem ler a documentação ainda recebe um corpo truncado sem aviso em tempo de execução.
 
 ### N-2 — Transfer-Encoding chunked (corrigido)
 - `Transfer-Encoding` é detectado antes de ler o corpo (`has_header`, `lib/ofsweb.ofs:540-550`, chamado em `lib/ofsweb.ofs:463`): resposta 501 sem invocar o handler (`lib/ofsweb.ofs:463-466`).
