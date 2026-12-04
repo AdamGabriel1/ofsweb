@@ -28,4 +28,5 @@ if bash tests/test_idle.sh; then :; else status=1; fi
 if bash tests/test_http.sh; then :; else status=1; fi
 if bash tests/test_body_bytes.sh; then :; else status=1; fi
 if bash tests/test_security.sh; then :; else status=1; fi
+if bash tests/test_site.sh; then :; else status=1; fi
 exit $status
