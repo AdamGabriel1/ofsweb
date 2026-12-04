@@ -1,0 +1,13 @@
+method=GET
+path=/users/42
+query=x=1
+{"id":"42"}
+ok GET /hello
+405
+404
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+Content-Length: 2
+Connection: close
+
+{}

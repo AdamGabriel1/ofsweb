@@ -1,0 +1,282 @@
+// ofsweb: microframework HTTP para OFS (MVP).
+// Roteamento por metodo + padrao (com :parametros), respostas texto/JSON/HTML,
+// arquivos estaticos e loop de servidor sobre sockets TCP (Connection: close).
+
+attach {net}
+attach {fs}
+
+monolith Request {
+    method: obsidian
+    path:   obsidian
+    query:  obsidian
+    body:   obsidian
+    pnames: Array<obsidian>
+    pvals:  Array<obsidian>
+}
+
+monolith Response {
+    status: stone
+    ctype:  obsidian
+    body:   obsidian
+}
+
+monolith Route {
+    method:  obsidian
+    pattern: obsidian
+    handler: vein(Request) -> Response
+}
+
+monolith App {
+    routes: Array<Route>
+    pub:    obsidian
+}
+
+namespace ofsweb {
+    vein app() -> App {
+        forge a: App;
+        a.routes = [];
+        a.pub = "";
+        return a;
+    }
+
+    // Pasta de arquivos estaticos (ex.: "public/"); vazio desliga.
+    vein static_dir(a: App, dir: obsidian) -> void {
+        a.pub = dir;
+    }
+
+    // ----- respostas ---------------------------------------------------
+    vein respond(status: stone, ctype: obsidian, body: obsidian) -> Response {
+        forge r: Response;
+        r.status = status;
+        r.ctype = ctype;
+        r.body = body;
+        return r;
+    }
+
+    vein text(status: stone, body: obsidian) -> Response {
+        return respond(status, "text/plain; charset=utf-8", body);
+    }
+
+    vein json(status: stone, body: obsidian) -> Response {
+        return respond(status, "application/json; charset=utf-8", body);
+    }
+
+    vein html(status: stone, body: obsidian) -> Response {
+        return respond(status, "text/html; charset=utf-8", body);
+    }
+
+    vein reason(code: stone) -> obsidian {
+        if (code == 200) { return "OK"; }
+        if (code == 201) { return "Created"; }
+        if (code == 204) { return "No Content"; }
+        if (code == 400) { return "Bad Request"; }
+        if (code == 404) { return "Not Found"; }
+        if (code == 405) { return "Method Not Allowed"; }
+        if (code == 500) { return "Internal Server Error"; }
+        return "Unknown";
+    }
+
+    // Resposta HTTP/1.1 completa.
+    vein serialize(r: Response) -> obsidian {
+        forge n = ofs_str_len(r.body);
+        return "HTTP/1.1 " + ofs_stone_to_obsidian(r.status) + " " + reason(r.status)
+             + "\r\nContent-Type: " + r.ctype
+             + "\r\nContent-Length: " + ofs_stone_to_obsidian(n)
+             + "\r\nConnection: close\r\n\r\n" + r.body;
+    }
+
+    // ----- utilitarios de texto ----------------------------------------
+    // Posicao de `ch` em `s` a partir de `from`, ou -1.
+    vein index_of(s: obsidian, ch: stone, from: stone) -> stone {
+        forge i = from;
+        forge n = ofs_str_len(s);
+        while (i < n) {
+            if (ofs_str_char_at(s, i) == ch) { return i; }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    // Quebra por um caractere, descartando vazios ("/a//b" -> ["a","b"]).
+    vein split(s: obsidian, ch: stone) -> Array<obsidian> {
+        forge out: Array<obsidian> = [];
+        forge n = ofs_str_len(s);
+        forge start: stone = 0;
+        forge i: stone = 0;
+        while (i <= n) {
+            if (i == n || ofs_str_char_at(s, i) == ch) {
+                if (i > start) {
+                    ofs_array_push(out, ofs_str_substr(s, start, i - start));
+                }
+                start = i + 1;
+            }
+            i = i + 1;
+        }
+        return out;
+    }
+
+    // ----- roteamento --------------------------------------------------
+    vein on(a: App, method: obsidian, pattern: obsidian, h: vein(Request) -> Response) -> void {
+        forge rt: Route;
+        rt.method = method;
+        rt.pattern = pattern;
+        rt.handler = h;
+        ofs_array_push(a.routes, rt);
+    }
+
+    vein get(a: App, pattern: obsidian, h: vein(Request) -> Response) -> void {
+        on(a, "GET", pattern, h);
+    }
+
+    vein post(a: App, pattern: obsidian, h: vein(Request) -> Response) -> void {
+        on(a, "POST", pattern, h);
+    }
+
+    // Casa "/users/:id" com "/users/7" e preenche pnames/pvals de `req`.
+    vein match_path(pattern: obsidian, path: obsidian, req: Request) -> bool {
+        forge ps = split(pattern, 47);
+        forge xs = split(path, 47);
+        if (ofs_array_len(ps) != ofs_array_len(xs)) { return false; }
+        forge k: stone = 0;
+        while (k < ofs_array_len(ps)) {
+            forge p: obsidian = ofs_array_get(ps, k);
+            forge x: obsidian = ofs_array_get(xs, k);
+            if (ofs_str_char_at(p, 0) == 58) {
+                ofs_array_push(req.pnames, ofs_str_substr(p, 1, ofs_str_len(p) - 1));
+                ofs_array_push(req.pvals, x);
+            } else if (!ofs_str_eq(p, x)) {
+                return false;
+            }
+            k = k + 1;
+        }
+        return true;
+    }
+
+    // Primeira rota cujo metodo e padrao casam. 405 se so o padrao casou.
+    vein dispatch(a: App, req: Request) -> Response {
+        forge path_matched = false;
+        forge i: stone = 0;
+        while (i < ofs_array_len(a.routes)) {
+            forge rt: Route = ofs_array_get(a.routes, i);
+            forge probe: Request = req;
+            probe.pnames = [];
+            probe.pvals = [];
+            if (match_path(rt.pattern, req.path, probe)) {
+                path_matched = true;
+                if (ofs_str_eq(rt.method, req.method)) {
+                    return rt.handler(probe);
+                }
+            }
+            i = i + 1;
+        }
+        if (path_matched) { return text(405, "Method Not Allowed"); }
+        if (ofs_str_eq(req.method, "GET") && ofs_str_len(a.pub) > 0) {
+            forge file = static_file(a, req.path);
+            if (ofs_str_len(file.body) > 0 || file.status == 200) { return file; }
+        }
+        return text(404, "Not Found");
+    }
+
+    // Tipo MIME pela extensao do arquivo.
+    vein mime_of(path: obsidian) -> obsidian {
+        if (ends_with(path, ".html")) { return "text/html; charset=utf-8"; }
+        if (ends_with(path, ".css")) { return "text/css; charset=utf-8"; }
+        if (ends_with(path, ".js")) { return "application/javascript; charset=utf-8"; }
+        if (ends_with(path, ".json")) { return "application/json; charset=utf-8"; }
+        if (ends_with(path, ".svg")) { return "image/svg+xml"; }
+        if (ends_with(path, ".png")) { return "image/png"; }
+        return "application/octet-stream";
+    }
+
+    vein ends_with(s: obsidian, suffix: obsidian) -> bool {
+        forge n = ofs_str_len(s);
+        forge m = ofs_str_len(suffix);
+        if (m > n) { return false; }
+        return ofs_str_eq(ofs_str_substr(s, n - m, m), suffix);
+    }
+
+    // Serve arquivo de `a.pub`. Recusa caminhos com ".." (sem sair da pasta).
+    vein static_file(a: App, path: obsidian) -> Response {
+        forge rel = path;
+        if (ends_with(rel, "/")) { rel = rel + "index.html"; }
+        if (has_dotdot(rel)) {
+            return text(400, "Bad Request");
+        }
+        forge full = a.pub + rel;
+        if (!fs__exists(full)) { return text(404, "Not Found"); }
+        return respond(200, mime_of(full), fs__read(full));
+    }
+
+    vein has_dotdot(s: obsidian) -> bool {
+        forge n = ofs_str_len(s);
+        forge i: stone = 0;
+        while (i + 1 < n) {
+            if (ofs_str_char_at(s, i) == 46 && ofs_str_char_at(s, i + 1) == 46) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    // ----- requisicao --------------------------------------------------
+    // Le "METODO /caminho?query HTTP/1.1", cabecalhos e corpo da requisicao crua.
+    vein parse(raw: obsidian) -> Request {
+        forge r: Request;
+        r.pnames = [];
+        r.pvals = [];
+        forge n = ofs_str_len(raw);
+        forge sp1 = index_of(raw, 32, 0);
+        forge sp2 = index_of(raw, 32, sp1 + 1);
+        r.method = ofs_str_substr(raw, 0, sp1);
+        forge target = ofs_str_substr(raw, sp1 + 1, sp2 - sp1 - 1);
+        forge q = index_of(target, 63, 0);
+        if (q >= 0) {
+            r.path = ofs_str_substr(target, 0, q);
+            r.query = ofs_str_substr(target, q + 1, ofs_str_len(target) - q - 1);
+        } else {
+            r.path = target;
+            r.query = "";
+        }
+        // corpo: depois da linha vazia "\r\n\r\n"
+        forge i: stone = 0;
+        r.body = "";
+        while (i + 3 < n) {
+            if (ofs_str_char_at(raw, i) == 13 && ofs_str_char_at(raw, i + 1) == 10
+                && ofs_str_char_at(raw, i + 2) == 13 && ofs_str_char_at(raw, i + 3) == 10) {
+                r.body = ofs_str_substr(raw, i + 4, n - i - 4);
+                return r;
+            }
+            i = i + 1;
+        }
+        return r;
+    }
+
+    // Valor de um parametro de rota (":id"), ou "" se nao existir.
+    vein param(req: Request, name: obsidian) -> obsidian {
+        forge i: stone = 0;
+        while (i < ofs_array_len(req.pnames)) {
+            if (ofs_str_eq(ofs_array_get(req.pnames, i), name)) {
+                return ofs_array_get(req.pvals, i);
+            }
+            i = i + 1;
+        }
+        return "";
+    }
+
+    // ----- servidor ----------------------------------------------------
+    // Atende requisicoes em um loop; cada conexao fecha apos a resposta.
+    vein serve(a: App, port: stone) -> stone {
+        forge server = net__tcp_listen(port, 16);
+        if (server < 0) { return 2; }
+        echo("ofsweb: escutando em http://127.0.0.1:" + ofs_stone_to_obsidian(port));
+        while (true) {
+            forge client = net__tcp_accept(server);
+            if (client >= 0) {
+                forge raw = net__tcp_recv(client, 8191);
+                forge res = dispatch(a, parse(raw));
+                net__tcp_send(client, serialize(res));
+                net__tcp_close(client);
+            }
+        }
+        return 0;
+    }
+}
