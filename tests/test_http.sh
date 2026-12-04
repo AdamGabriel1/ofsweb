@@ -2,7 +2,9 @@
 # Testes de socket real do ofsweb (camada lib/ofsweb_sock.ofs):
 #   bind so em 127.0.0.1; POST com corpo por Content-Length (em dois pacotes);
 #   corpo acima do teto (64 KiB) -> 413; cabecalhos sem fim -> 431; POST sem
-#   Content-Length -> corpo vazio.
+#   Content-Length -> corpo vazio; cabecalhos em tres pacotes (CA-M02-b);
+#   request-line malformada -> 400 (CA-M01-e, M-1); cabecalhos parciais e
+#   silencio -> 400 pelo timeout ocioso (CA-M03-b, H-1).
 set -uo pipefail
 trap '' PIPE
 cd "$(dirname "$0")/.."
@@ -95,6 +97,45 @@ if [[ "$resp" == 'HTTP/1.1 431'* ]]; then
   pass "CA-M02-a cabecalhos sem fim -> 431"
 else
   fail "CA-M02-a (esperado 431)"
+fi
+
+# CA-M02-b: cabecalhos chegando em tres pacotes -> lidos ate \r\n\r\n e servidos
+exec 3<>/dev/tcp/127.0.0.1/$port
+printf 'POST /echo HTTP/1.1\r\nHost: t\r\n' >&3
+sleep 0.3
+printf 'Content-Length: 5\r\nX-Pedaco: 2' >&3
+sleep 0.3
+printf '\r\n\r\nhello' >&3
+resp=$(timeout 5 cat <&3 2>/dev/null)
+exec 3<&-
+if [[ "$(printf '%s' "$resp" | tr -d '\r' | tail -n 1)" == 'len=5 body=hello' ]]; then
+  pass "CA-M02-b cabecalhos em tres pacotes"
+else
+  fail "CA-M02-b (resposta: $(printf '%s' "$resp" | tr -d '\r' | tail -n 1))"
+fi
+
+# CA-M01-e (M-1): request-line malformada -> 400 sem invocar o handler
+for line in 'GARBAGE\r\n\r\n' 'GET\r\n\r\n' 'GET/hello\r\n\r\n'; do
+  resp=$(request "$line")
+  if [[ "$resp" == 'HTTP/1.1 400'* && "$resp" != *'len='* ]]; then
+    pass "CA-M01-e request-line malformada ($line) -> 400"
+  else
+    fail "CA-M01-e request-line malformada ($line) (esperado 400; resposta: $(head -n 1 <<<"$resp"))"
+  fi
+done
+
+# CA-M03-b: cabecalhos parciais e silencio -> o timeout ocioso (5 s) expira e o
+# servidor responde 400 (ha bytes recebidos), sem invocar o handler e sem travar.
+exec 3<>/dev/tcp/127.0.0.1/$port
+printf 'GET /hello HTTP/1.1\r\nHost: t\r\n' >&3
+start=$(date +%s)
+resp=$(timeout 8 cat <&3 2>/dev/null)
+elapsed=$(( $(date +%s) - start ))
+exec 3<&-
+if [[ "$resp" == 'HTTP/1.1 400'* && "$resp" != *'ok'* && "$elapsed" -ge 4 && "$elapsed" -le 8 ]]; then
+  pass "CA-M03-b cabecalhos parciais + silencio -> 400 pelo timeout (${elapsed}s)"
+else
+  fail "CA-M03-b (resposta='$(head -n 1 <<<"$resp")' apos ${elapsed}s)"
 fi
 
 exit $status
