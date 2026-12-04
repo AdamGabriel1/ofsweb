@@ -1,0 +1,99 @@
+// ofsweb_sock: camada de socket TCP do ofsweb, escrita em OFS.
+// As funcoes do sistema vem dos cabecalhos C pelo xenolith (mesma forma de
+// stdlib/net.ofs), sem usar o modulo net. Tipos do C: int -> i32.
+// Nomes que coincidem com funcoes C (listen, accept, close) ficam com prefixo
+// tcp_: dentro do namespace, um nome igual ao do C recursa.
+attach {xenolith:sys/socket.h}
+attach {xenolith:netinet/in.h}
+attach {xenolith:arpa/inet.h}
+attach {xenolith:unistd.h}
+attach {xenolith:string.h}
+extern vein ofs_alloc(size: stone) -> *stone
+
+namespace sock {
+    // Ordem de bytes de rede (big-endian) de uma porta.
+    vein port_be(port: stone) -> stone {
+        forge p = port & 65535;
+        return ((p & 255) << 8) | (p >> 8);
+    }
+
+    // SO_RCVTIMEO (20) e SO_SNDTIMEO (21) em SOL_SOCKET (1). secs <= 0 nao mexe.
+    vein set_recv_timeout(fd: stone, secs: stone) -> void {
+        if (secs <= 0) { return; }
+        forge tv: *stone = ofs_alloc(16);
+        fracture {
+            *tv = secs;
+            *(fault_step(tv, 1)) = 0;
+        }
+        setsockopt(fd as i32, 1, 20, tv, 16);
+        setsockopt(fd as i32, 1, 21, tv, 16);
+    }
+
+    // Socket TCP IPv4 ligado a 127.0.0.1:port, com SO_REUSEADDR e backlog.
+    // Devolve o fd do servidor, ou -1 em erro.
+    vein tcp_listen(port: stone, backlog: stone) -> stone {
+        fracture {
+            forge s = socket(2, 1, 0) as stone;
+            if (s < 0) { return -1; }
+            forge one: *stone = ofs_alloc(8);
+            *one = 1;
+            setsockopt(s as i32, 1, 2, one, 4);
+            forge addr: *stone = ofs_alloc(16);
+            forge port_net = port_be(port);
+            // inet_addr("127.0.0.1") devolve in_addr_t (u32) como i32: mascara para 64 bits.
+            forge ip_net = (inet_addr("127.0.0.1") as stone) & 4294967295;
+            *addr = 2 + (port_net * 65536) + (ip_net * 4294967296);
+            if (bind(s as i32, addr as *stone, 16) != 0) {
+                close(s as i32);
+                return -1;
+            }
+            if (listen(s as i32, backlog as i32) != 0) {
+                close(s as i32);
+                return -1;
+            }
+            return s;
+        }
+    }
+
+    // Aceita um cliente. Devolve o fd, ou -1.
+    vein tcp_accept(server_fd: stone) -> stone {
+        fracture {
+            forge client_addr: *stone = ofs_alloc(16);
+            forge len_ptr: *stone = ofs_alloc(8);
+            *len_ptr = 16;
+            return accept(server_fd as i32, client_addr, len_ptr as *u32) as stone;
+        }
+    }
+
+    // Le ate `cap - off` bytes para buf+off. Devolve o numero de bytes lidos
+    // (0 = fim da conexao ou timeout, -1 = erro). O chamador zera o buffer antes.
+    vein recv_into(fd: stone, buf: *stone, off: stone, cap: stone) -> stone {
+        if (cap - off <= 0) { return 0; }
+        fracture {
+            return recv(fd as i32, (((buf as stone) + off) as obsidian), cap - off, 0) as stone;
+        }
+    }
+
+    // Envia todo o texto (laco sobre send parcial). Devolve o total, ou -1.
+    vein send_all(fd: stone, data: obsidian) -> stone {
+        forge total = ofs_str_len(data);
+        forge sent: stone = 0;
+        while (sent < total) {
+            forge n = send(fd as i32, (((data as stone) + sent) as obsidian), total - sent, 0);
+            if (n <= 0) { return -1; }
+            sent = sent + n;
+        }
+        return sent;
+    }
+
+    vein tcp_close(fd: stone) -> void {
+        close(fd as i32);
+    }
+
+    // Escreve `msg` no stderr (fd 2), para registrar erros sem enviar detalhes ao cliente.
+    vein err_line(msg: obsidian) -> void {
+        fracture {
+            write(2, msg, ofs_str_len(msg));
+        }
+    }
+}

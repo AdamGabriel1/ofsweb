@@ -1,0 +1,13 @@
+# Segredos locais (nunca versionar)
+.env
+.env.*
+
+# Saidas de execucao e estado do orquestrador local
+reports/
+.team/
+
+# Artefatos de build
+*.o
+*.core
+ofscc
+build/

@@ -2,8 +2,9 @@
 // Roteamento por metodo + padrao (com :parametros), respostas texto/JSON/HTML,
 // arquivos estaticos e loop de servidor sobre sockets TCP (Connection: close).
 
-attach {net}
+attach {F:ofsweb_sock.ofs}
 attach {fs}
+attach {xenolith}
 
 monolith Request {
     method: obsidian
@@ -12,12 +13,16 @@ monolith Request {
     body:   obsidian
     pnames: Array<obsidian>
     pvals:  Array<obsidian>
+    // Bytes crus do corpo (podem conter NUL): use body_len/body_byte.
+    body_raw: *stone
+    body_len: stone
 }
 
 monolith Response {
     status: stone
     ctype:  obsidian
     body:   obsidian
+    allow:  obsidian
 }
 
 monolith Route {
@@ -27,8 +32,9 @@ monolith Route {
 }
 
 monolith App {
-    routes: Array<Route>
-    pub:    obsidian
+    routes:  Array<Route>
+    pub:     obsidian
+    idle_s:  stone
 }
 
 namespace ofsweb {
@@ -36,7 +42,13 @@ namespace ofsweb {
         forge a: App;
         a.routes = [];
         a.pub = "";
+        a.idle_s = 5;
         return a;
+    }
+
+    // Segundos sem dados antes de fechar uma conexao ociosa (0 desliga).
+    vein idle_timeout(a: App, secs: stone) -> void {
+        a.idle_s = secs;
     }
 
     // Pasta de arquivos estaticos (ex.: "public/"); vazio desliga.
@@ -50,6 +62,7 @@ namespace ofsweb {
         r.status = status;
         r.ctype = ctype;
         r.body = body;
+        r.allow = "";
         return r;
     }
 
@@ -68,20 +81,55 @@ namespace ofsweb {
     vein reason(code: stone) -> obsidian {
         if (code == 200) { return "OK"; }
         if (code == 201) { return "Created"; }
+        if (code == 202) { return "Accepted"; }
         if (code == 204) { return "No Content"; }
+        if (code == 301) { return "Moved Permanently"; }
+        if (code == 302) { return "Found"; }
+        if (code == 304) { return "Not Modified"; }
         if (code == 400) { return "Bad Request"; }
+        if (code == 401) { return "Unauthorized"; }
+        if (code == 403) { return "Forbidden"; }
         if (code == 404) { return "Not Found"; }
         if (code == 405) { return "Method Not Allowed"; }
+        if (code == 409) { return "Conflict"; }
+        if (code == 413) { return "Payload Too Large"; }
+        if (code == 415) { return "Unsupported Media Type"; }
+        if (code == 422) { return "Unprocessable Content"; }
+        if (code == 429) { return "Too Many Requests"; }
         if (code == 500) { return "Internal Server Error"; }
+        if (code == 501) { return "Not Implemented"; }
+        if (code == 503) { return "Service Unavailable"; }
         return "Unknown";
     }
 
-    // Resposta HTTP/1.1 completa.
+    // Valor de cabecalho sem CR (13) nem LF (10); com eles, devolve `def`
+    // (evita injecao de cabecalho por `ctype`).
+    vein safe_header(v: obsidian, def: obsidian) -> obsidian {
+        forge i: stone = 0;
+        forge n = ofs_str_len(v);
+        while (i < n) {
+            forge c = ofs_str_char_at(v, i);
+            if (c == 13 || c == 10) { return def; }
+            i = i + 1;
+        }
+        return v;
+    }
+
+    // Resposta HTTP/1.1 completa. Cabecalhos de seguranca padrao em toda resposta.
+    // ctype com CR/LF vira "text/plain; charset=utf-8"; Allow com CR/LF e omitido.
     vein serialize(r: Response) -> obsidian {
         forge n = ofs_str_len(r.body);
+        forge ctype_ok = safe_header(r.ctype, "text/plain; charset=utf-8");
+        forge allow_ok = safe_header(r.allow, "");
+        forge allow_hdr = "";
+        if (ofs_str_len(allow_ok) > 0) { allow_hdr = "\r\nAllow: " + allow_ok; }
         return "HTTP/1.1 " + ofs_stone_to_obsidian(r.status) + " " + reason(r.status)
-             + "\r\nContent-Type: " + r.ctype
+             + "\r\nContent-Type: " + ctype_ok
              + "\r\nContent-Length: " + ofs_stone_to_obsidian(n)
+             + allow_hdr
+             + "\r\nX-Content-Type-Options: nosniff"
+             + "\r\nX-Frame-Options: DENY"
+             + "\r\nReferrer-Policy: no-referrer"
              + "\r\nConnection: close\r\n\r\n" + r.body;
     }
 
@@ -97,7 +145,38 @@ namespace ofsweb {
         return -1;
     }
 
+    // Escapa um texto para ser colocado entre aspas em JSON (sem as aspas externas).
+    vein hex_digit(n: stone) -> obsidian {
+        return ofs_str_substr("0123456789abcdef", n, 1);
+    }
+
+    vein json_str(s: obsidian) -> obsidian {
+        forge out: obsidian = "";
+        forge n = ofs_str_len(s);
+        forge i: stone = 0;
+        while (i < n) {
+            forge c = ofs_str_char_at(s, i);
+            if (c == 34) { out = out + "\\\""; }
+            else if (c == 92) { out = out + "\\\\"; }
+            else if (c == 10) { out = out + "\\n"; }
+            else if (c == 13) { out = out + "\\r"; }
+            else if (c == 9) { out = out + "\\t"; }
+            else if (c == 8) { out = out + "\\b"; }
+            else if (c == 12) { out = out + "\\f"; }
+            else if (c < 32) {
+                out = out + "\\u00" + hex_digit(c / 16) + hex_digit(c - (c / 16) * 16);
+            }
+            else { out = out + ofs_str_substr(s, i, 1); }
+            i = i + 1;
+        }
+        return out;
+    }
+
     // Quebra por um caractere, descartando vazios ("/a//b" -> ["a","b"]).
+    // Normalizacao de barras (L-7, explicita e testada em tests/test_security.sh):
+    // barras repetidas e barra final sao ignoradas nas rotas ("//hello" e
+    // "/hello/" casam a rota "/hello"). Nos estaticos o caminho segue ao sistema
+    // de arquivos com as barras repetidas (equivalentes no POSIX).
     vein split(s: obsidian, ch: stone) -> Array<obsidian> {
         forge out: Array<obsidian> = [];
         forge n = ofs_str_len(s);
@@ -141,6 +220,7 @@ namespace ofsweb {
         while (k < ofs_array_len(ps)) {
             forge p: obsidian = ofs_array_get(ps, k);
             forge x: obsidian = ofs_array_get(xs, k);
+            // segmentos vazios ja foram descartados por split (L-7)
             if (ofs_str_char_at(p, 0) == 58) {
                 ofs_array_push(req.pnames, ofs_str_substr(p, 1, ofs_str_len(p) - 1));
                 ofs_array_push(req.pvals, x);
@@ -152,9 +232,22 @@ namespace ofsweb {
         return true;
     }
 
+    // Executa o handler de uma rota. Um `throw` nao tratado (L-2) vira 500
+    // generico ao cliente; a mensagem vai so para o stderr.
+    vein call_handler(rt: Route, req: Request) -> Response {
+        forge res: Response = text(500, "Internal Server Error");
+        tremor {
+            res = rt.handler(req);
+        } catch (e: obsidian) {
+            sock.err_line("ofsweb: erro no handler " + rt.method + " " + rt.pattern + ": " + e + "\n");
+        }
+        return res;
+    }
+
     // Primeira rota cujo metodo e padrao casam. 405 se so o padrao casou.
     vein dispatch(a: App, req: Request) -> Response {
         forge path_matched = false;
+        forge allow = "";
         forge i: stone = 0;
         while (i < ofs_array_len(a.routes)) {
             forge rt: Route = ofs_array_get(a.routes, i);
@@ -164,12 +257,18 @@ namespace ofsweb {
             if (match_path(rt.pattern, req.path, probe)) {
                 path_matched = true;
                 if (ofs_str_eq(rt.method, req.method)) {
-                    return rt.handler(probe);
+                    return call_handler(rt, probe);
                 }
+                if (ofs_str_len(allow) > 0) { allow = allow + ", "; }
+                allow = allow + rt.method;
             }
             i = i + 1;
         }
-        if (path_matched) { return text(405, "Method Not Allowed"); }
+        if (path_matched) {
+            forge res = text(405, "Method Not Allowed");
+            res.allow = allow;
+            return res;
+        }
         if (ofs_str_eq(req.method, "GET") && ofs_str_len(a.pub) > 0) {
             forge file = static_file(a, req.path);
             if (ofs_str_len(file.body) > 0 || file.status == 200) { return file; }
@@ -185,7 +284,7 @@ namespace ofsweb {
         if (ends_with(path, ".json")) { return "application/json; charset=utf-8"; }
         if (ends_with(path, ".svg")) { return "image/svg+xml"; }
         if (ends_with(path, ".png")) { return "image/png"; }
-        return "application/octet-stream";
+        return "";
     }
 
     vein ends_with(s: obsidian, suffix: obsidian) -> bool {
@@ -195,23 +294,52 @@ namespace ofsweb {
         return ofs_str_eq(ofs_str_substr(s, n - m, m), suffix);
     }
 
-    // Serve arquivo de `a.pub`. Recusa caminhos com ".." (sem sair da pasta).
+    // Serve arquivo de `a.pub`. Recusa caminhos com ".." (400), segmentos
+    // iniciados por "." e extensoes fora de mime_of (404).
     vein static_file(a: App, path: obsidian) -> Response {
         forge rel = path;
         if (ends_with(rel, "/")) { rel = rel + "index.html"; }
         if (has_dotdot(rel)) {
             return text(400, "Bad Request");
         }
+        if (has_dotfile(rel)) { return text(404, "Not Found"); }
+        forge mime = mime_of(rel);
+        if (ofs_str_len(mime) == 0) { return text(404, "Not Found"); }
         forge full = a.pub + rel;
-        if (!fs__exists(full)) { return text(404, "Not Found"); }
-        return respond(200, mime_of(full), fs__read(full));
+        if (!fs__exists(full) || is_dir(full)) { return text(404, "Not Found"); }
+        // acima do teto (I-2) nao e lido: 404 sem carregar o arquivo na memoria
+        if (fs__size(full) > static_max) { return text(404, "Not Found"); }
+        return respond(200, mime, fs__read(full));
     }
 
-    vein has_dotdot(s: obsidian) -> bool {
-        forge n = ofs_str_len(s);
+    // Verdadeiro se algum segmento do caminho comecar com "." (ex.: ".env", ".git/config").
+    vein has_dotfile(s: obsidian) -> bool {
+        forge parts = split(s, 47);
         forge i: stone = 0;
-        while (i + 1 < n) {
-            if (ofs_str_char_at(s, i) == 46 && ofs_str_char_at(s, i + 1) == 46) { return true; }
+        while (i < ofs_array_len(parts)) {
+            if (ofs_str_char_at(ofs_array_get(parts, i), 0) == 46) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    // fs__exists abre diretorios com sucesso; so a leitura falha (EISDIR, -1).
+    // Arquivo vazio le 0, entao e diferente de diretorio.
+    vein is_dir(path: obsidian) -> bool {
+        forge fd = xen_open(path, 0);
+        if (fd < 0) { return false; }
+        forge buf: *stone = ofs_alloc(1);
+        forge r = xen_read(fd, buf, 1);
+        xen_close(fd);
+        return r < 0;
+    }
+
+    // Verdadeiro se algum segmento do caminho for exatamente ".." ("v1..2.txt" passa).
+    vein has_dotdot(s: obsidian) -> bool {
+        forge parts = split(s, 47);
+        forge i: stone = 0;
+        while (i < ofs_array_len(parts)) {
+            if (ofs_str_eq(ofs_array_get(parts, i), "..")) { return true; }
             i = i + 1;
         }
         return false;
@@ -223,9 +351,14 @@ namespace ofsweb {
         forge r: Request;
         r.pnames = [];
         r.pvals = [];
+        r.body_len = 0;
         forge n = ofs_str_len(raw);
         forge sp1 = index_of(raw, 32, 0);
+        // a linha de requisicao acaba no primeiro \r\n (ou no fim do buffer)
+        forge eol = index_of(raw, 13, 0);
+        if (eol < 0) { eol = n; }
         forge sp2 = index_of(raw, 32, sp1 + 1);
+        if (sp2 < 0 || sp2 > eol) { sp2 = eol; }
         r.method = ofs_str_substr(raw, 0, sp1);
         forge target = ofs_str_substr(raw, sp1 + 1, sp2 - sp1 - 1);
         forge q = index_of(target, 63, 0);
@@ -250,6 +383,17 @@ namespace ofsweb {
         return r;
     }
 
+    // Linha de requisicao com "METODO SP alvo SP ..." antes do primeiro \r\n.
+    vein request_line_ok(raw: obsidian) -> bool {
+        forge n = ofs_str_len(raw);
+        forge eol = index_of(raw, 13, 0);
+        if (eol < 0) { eol = n; }
+        forge sp1 = index_of(raw, 32, 0);
+        if (sp1 <= 0 || sp1 >= eol) { return false; }
+        forge sp2 = index_of(raw, 32, sp1 + 1);
+        return sp2 > sp1 + 1 && sp2 < eol;
+    }
+
     // Valor de um parametro de rota (":id"), ou "" se nao existir.
     vein param(req: Request, name: obsidian) -> obsidian {
         forge i: stone = 0;
@@ -263,20 +407,219 @@ namespace ofsweb {
     }
 
     // ----- servidor ----------------------------------------------------
+    // Limites de leitura: cabecalhos ate \r\n\r\n (431 acima de hdr_max bytes)
+    // e corpo por Content-Length (413 acima de body_max bytes).
+    forge hdr_max: stone = 8192;
+    forge body_max: stone = 65536;
+    // Teto de tamanho de arquivo estatico servido (16 MiB, I-2).
+    forge static_max: stone = 16777216;
+
     // Atende requisicoes em um loop; cada conexao fecha apos a resposta.
     vein serve(a: App, port: stone) -> stone {
-        forge server = net__tcp_listen(port, 16);
+        forge server = sock.tcp_listen(port, 16);
         if (server < 0) { return 2; }
         echo("ofsweb: escutando em http://127.0.0.1:" + ofs_stone_to_obsidian(port));
         while (true) {
-            forge client = net__tcp_accept(server);
+            forge client = sock.tcp_accept(server);
             if (client >= 0) {
-                forge raw = net__tcp_recv(client, 8191);
-                forge res = dispatch(a, parse(raw));
-                net__tcp_send(client, serialize(res));
-                net__tcp_close(client);
+                sock.set_recv_timeout(client, a.idle_s);
+                handle_client(a, client);
+                sock.tcp_close(client);
             }
         }
         return 0;
+    }
+
+    // Le uma requisicao completa de `client` e envia a resposta (nao fecha o fd).
+    vein handle_client(a: App, client: stone) -> void {
+        forge cap = hdr_max + body_max + 1;
+        forge buf: *stone = ofs_alloc(cap);
+        forge raw: obsidian = null;
+        fracture {
+            memset(buf, 0, cap);
+            raw = buf as obsidian;
+        }
+        forge len: stone = 0;
+        forge hdr_end: stone = -1;
+        forge clen: stone = 0;
+        while (true) {
+            if (hdr_end < 0) {
+                hdr_end = header_end(raw, len);
+                if (hdr_end < 0 && len >= hdr_max) {
+                    send_status(client, 431);
+                    return;
+                }
+            }
+            // NUL antes do fim dos cabecalhos (N-4): 400 ja, sem esperar o timeout.
+            // Depois de \r\n\r\n, o corpo pode ter NUL (lido por body_byte).
+            forge nul_lim = len;
+            if (hdr_end >= 0) { nul_lim = hdr_end; }
+            if (has_nul(buf, nul_lim)) {
+                send_status(client, 400);
+                return;
+            }
+            if (hdr_end >= 0) {
+                // Transfer-Encoding (chunked) nao e lido: 501 antes de ler o corpo.
+                if (has_header(raw, hdr_end, "transfer-encoding:")) {
+                    send_status(client, 501);
+                    return;
+                }
+                clen = content_length(raw, hdr_end);
+                if (clen < 0) {
+                    send_status(client, 400);
+                    return;
+                }
+                if (clen > body_max) {
+                    send_status(client, 413);
+                    return;
+                }
+                if (len >= hdr_end + clen) {
+                    respond_request(a, client, raw, buf, hdr_end, clen);
+                    return;
+                }
+            }
+            // o buffer tem NUL no fim (memset), entao cap - 1 bytes sao seguros
+            forge n = sock.recv_into(client, buf, len, cap - 1);
+            // 0: fim da conexao ou timeout. Sem bytes, fecha sem resposta.
+            if (n <= 0) {
+                if (len > 0) { send_status(client, 400); }
+                return;
+            }
+            len = len + n;
+        }
+    }
+
+    // Posicao logo apos o primeiro \r\n\r\n dentro dos primeiros hdr_max bytes, ou -1.
+    vein header_end(raw: obsidian, len: stone) -> stone {
+        forge lim = len;
+        if (lim > hdr_max) { lim = hdr_max; }
+        forge i: stone = 0;
+        while (i + 4 <= lim) {
+            if (ofs_str_char_at(raw, i) == 13 && ofs_str_char_at(raw, i + 1) == 10
+                && ofs_str_char_at(raw, i + 2) == 13 && ofs_str_char_at(raw, i + 3) == 10) {
+                return i + 4;
+            }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    // Verdadeiro se houver byte NUL em buf[0..end) (N-4: cabecalhos com NUL sao 400).
+    // Le o buffer cru: ofs_str_char_at devolve -1 a partir do primeiro NUL.
+    vein has_nul(buf: *stone, end: stone) -> bool {
+        forge i: stone = 0;
+        while (i < end) {
+            forge c: u8 = 1 as u8;
+            fracture {
+                forge p: *u8 = ((buf as stone) + i) as *u8;
+                c = *p;
+            }
+            if (c == 0 as u8) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    // Valor do Content-Length (sem diferenciar maiusculas), 0 se ausente,
+    // -1 se nao for numero. Valores acima de body_max voltam como estao.
+    vein content_length(raw: obsidian, hdr_end: stone) -> stone {
+        forge pos = index_of(raw, 10, 0) + 1;
+        while (pos > 0 && pos < hdr_end) {
+            if (pos + 15 <= hdr_end && starts_with_ci(raw, pos, "content-length:")) {
+                return cl_value(raw, pos + 15, hdr_end);
+            }
+            forge eol = index_of(raw, 10, pos);
+            if (eol < 0) { return 0; }
+            pos = eol + 1;
+        }
+        return 0;
+    }
+
+    // Verdadeiro se algum cabecalho entre o inicio e hdr_end comecar por `name`
+    // (minusculas, com os dois-pontos; comparacao sem diferenciar maiusculas).
+    vein has_header(raw: obsidian, hdr_end: stone, name: obsidian) -> bool {
+        forge nlen = ofs_str_len(name);
+        forge pos = index_of(raw, 10, 0) + 1;
+        while (pos > 0 && pos < hdr_end) {
+            if (pos + nlen <= hdr_end && starts_with_ci(raw, pos, name)) { return true; }
+            forge eol = index_of(raw, 10, pos);
+            if (eol < 0) { return false; }
+            pos = eol + 1;
+        }
+        return false;
+    }
+
+    // `name` comeca em `start` de `raw`, comparando em minusculas.
+    vein starts_with_ci(raw: obsidian, start: stone, name: obsidian) -> bool {
+        forge n = ofs_str_len(name);
+        forge k: stone = 0;
+        while (k < n) {
+            forge c = ofs_str_char_at(raw, start + k);
+            if (c >= 65 && c <= 90) { c = c + 32; }
+            if (c != ofs_str_char_at(name, k)) { return false; }
+            k = k + 1;
+        }
+        return true;
+    }
+
+    // Byte `i` do corpo como inteiro 0..255, ou -1 se fora de 0..body_len-1.
+    // Le o buffer cru: vale para corpos com NUL, ao contrario de req.body.
+    vein body_byte(req: Request, i: stone) -> stone {
+        if (i < 0 || i >= req.body_len) { return -1; }
+        forge c: u8 = 0 as u8;
+        fracture {
+            forge p: *u8 = ((req.body_raw as stone) + i) as *u8;
+            c = *p;
+        }
+        return c as stone;
+    }
+
+    // Tamanho do corpo em bytes (Content-Length), com NUL incluso.
+    vein body_len(req: Request) -> stone {
+        return req.body_len;
+    }
+
+    // Digitos do valor a partir de `p` ate o fim da linha (espacos antes sao ignorados).
+    vein cl_value(raw: obsidian, p0: stone, hdr_end: stone) -> stone {
+        forge p = p0;
+        while (p < hdr_end && (ofs_str_char_at(raw, p) == 32 || ofs_str_char_at(raw, p) == 9)) {
+            p = p + 1;
+        }
+        forge v: stone = 0;
+        forge digits: stone = 0;
+        while (p < hdr_end) {
+            forge c = ofs_str_char_at(raw, p);
+            if (c == 13) { break; }
+            if (c < 48 || c > 57) { return -1; }
+            v = v * 10 + (c - 48);
+            digits = digits + 1;
+            if (v > body_max) { return v; }
+            p = p + 1;
+        }
+        if (digits == 0) { return -1; }
+        return v;
+    }
+
+    // Responde so com o status (texto simples) e fecha depois.
+    vein send_status(client: stone, code: stone) -> void {
+        sock.send_all(client, serialize(text(code, reason(code))));
+    }
+
+    // Despacha a requisicao com o corpo cortado em exatamente Content-Length bytes.
+    vein respond_request(a: App, client: stone, raw: obsidian, buf: *stone, hdr_end: stone, clen: stone) -> void {
+        forge res: Response = text(400, "Bad Request");
+        if (request_line_ok(raw)) {
+            forge req = parse(raw);
+            forge m = clen;
+            if (m > ofs_str_len(req.body)) { m = ofs_str_len(req.body); }
+            req.body = ofs_str_substr(req.body, 0, m);
+            // corpo cru: ponteiro para o primeiro byte depois da linha vazia
+            fracture {
+                req.body_raw = ((buf as stone) + hdr_end) as *stone;
+            }
+            req.body_len = clen;
+            res = dispatch(a, req);
+        }
+        sock.send_all(client, serialize(res));
     }
 }

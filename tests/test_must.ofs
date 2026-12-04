@@ -1,0 +1,48 @@
+attach {F:../lib/ofsweb.ofs}
+
+// Criterios Must do docs/requisitos-microframework.md (M-04, M-05).
+// Cada linha impressa e comparada com tests/expected_must.txt.
+// M-03 (timeout ocioso) fica em tests/test_idle.sh, por ser socket real.
+
+vein yn(b: bool) -> obsidian {
+    if (b) { return "true"; }
+    return "false";
+}
+
+vein contains(s: obsidian, sub: obsidian) -> bool {
+    forge n = ofs_str_len(s);
+    forge m = ofs_str_len(sub);
+    forge i: stone = 0;
+    while (i + m <= n) {
+        if (ofs_str_eq(ofs_str_substr(s, i, m), sub)) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+vein status_of(a: App, raw: obsidian) -> obsidian {
+    return ofs_stone_to_obsidian(ofsweb.dispatch(a, ofsweb.parse(raw)).status);
+}
+
+core main() {
+    // CA-M05-a/b/c: escaping de JSON
+    echo("CA-M05-a json_str=[" + ofsweb.json_str("a\"b\\c") + "]");
+    echo("CA-M05-b json_str=[" + ofsweb.json_str("x\"}") + "]");
+    echo("CA-M05-c json_str=[" + ofsweb.json_str("a\nb") + "]");
+
+    forge a = ofsweb.app();
+    ofsweb.static_dir(a, "tests/fixtures/pub/");
+
+    // CA-M04-a: dotfile na raiz da pasta estatica -> 404, sem conteudo
+    echo("CA-M04-a .secreto status=" + status_of(a, "GET /.secreto HTTP/1.1\r\n\r\n"));
+    echo("CA-M04-a .secreto leak=" + yn(contains(ofsweb.dispatch(a, ofsweb.parse("GET /.secreto HTTP/1.1\r\n\r\n")).body, "SEGREDO")));
+
+    // CA-M04-b: segmento iniciado por ponto em subpasta -> 404
+    echo("CA-M04-b .oculto status=" + status_of(a, "GET /.oculto/x.txt HTTP/1.1\r\n\r\n"));
+
+    // CA-M04-c: ponto no meio do nome nao bloqueia
+    echo("CA-M04-c index.css status=" + status_of(a, "GET /index.css HTTP/1.1\r\n\r\n"));
+
+    // M-04: extensao fora da allowlist de mime_of -> 404
+    echo("CA-M04-d data.bin status=" + status_of(a, "GET /data.bin HTTP/1.1\r\n\r\n"));
+}

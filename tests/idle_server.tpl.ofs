@@ -1,0 +1,13 @@
+attach {F:../lib/ofsweb.ofs}
+
+// Servidor usado por tests/test_idle.sh (timeout ocioso de 1 s, porta __PORT__, trocada pelo test_idle.sh).
+vein ok_handler(req: Request) -> Response {
+    return ofsweb.text(200, "ok");
+}
+
+core main() {
+    forge app = ofsweb.app();
+    ofsweb.idle_timeout(app, 1);
+    ofsweb.get(app, "/", ok_handler);
+    ofsweb.serve(app, __PORT__);
+}

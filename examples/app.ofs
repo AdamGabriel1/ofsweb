@@ -8,11 +8,11 @@ vein home(req: Request) -> Response {
 
 vein get_user(req: Request) -> Response {
     forge id = ofsweb.param(req, "id");
-    return ofsweb.json(200, "{\"id\":\"" + id + "\",\"nome\":\"usuario " + id + "\"}");
+    return ofsweb.json(200, "{\"id\":\"" + ofsweb.json_str(id) + "\",\"nome\":\"usuario " + ofsweb.json_str(id) + "\"}");
 }
 
 vein echo_body(req: Request) -> Response {
-    return ofsweb.json(201, "{\"recebido\":\"" + req.body + "\"}");
+    return ofsweb.json(201, "{\"recebido\":\"" + ofsweb.json_str(req.body) + "\"}");
 }
 
 core main() {
