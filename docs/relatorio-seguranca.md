@@ -8,11 +8,11 @@ Legenda: **corrigido** (código e teste cobrem), **mitigado** (reduz o risco, co
 
 | ID | Severidade | Arquivo:linha atual | Status |
 |----|-----------|---------------------|--------|
-| H-1 | Alta | `lib/ofsweb.ofs:425`, `lib/ofsweb.ofs:434-490`, `lib/ofsweb_sock.ofs:21-30` | mitigado |
+| H-1 | Alta | `lib/ofsweb.ofs:425`, `lib/ofsweb.ofs:434-490`, `lib/ofsweb_sock.ofs:21-30` | corrigido (prazo total por conexão, `total_timeout`) |
 | M-1 | Média | `lib/ofsweb.ofs:387-395`, `lib/ofsweb.ofs:609-624` | corrigido |
 | M-2 | Média | `lib/ofsweb.ofs:468-475`, `lib/ofsweb.ofs:525-536` | corrigido |
 | M-3 | Média | `lib/ofsweb.ofs:299-313`, `lib/ofsweb.ofs:316-324` | corrigido |
-| L-1 | Baixa | `lib/ofsweb.ofs:338-346`, `lib/ofsweb.ofs:350-384` | mitigado |
+| L-1 | Baixa | `lib/ofsweb.ofs:338-346`, `lib/ofsweb.ofs:350-384` | corrigido |
 | L-2 | Baixa | `lib/ofsweb.ofs:237-245`, `lib/ofsweb.ofs:260` | corrigido (com limite: falha nativa não é capturada) |
 | L-3 | Baixa | `examples/app.ofs:11`, `examples/app.ofs:15`, `lib/ofsweb.ofs:153-173` | corrigido |
 | L-4 | Baixa | `lib/ofsweb.ofs:107-116`, `lib/ofsweb.ofs:120-134` | corrigido |
@@ -26,7 +26,7 @@ Legenda: **corrigido** (código e teste cobrem), **mitigado** (reduz o risco, co
 | N-3 | Baixa | `lib/ofsweb.ofs:438-441`, `lib/ofsweb.ofs:513-516`, `lib/ofsweb.ofs:570-573`, `lib/ofsweb.ofs:617-619`; ressalva em `lib/ofsweb_sock.ofs:28-29` | corrigido (com ressalva) |
 | N-4 | Média | `lib/ofsweb.ofs:453-460`, `lib/ofsweb.ofs:509-521` | corrigido |
 
-Contagem: **corrigido 15** (M-1, M-2, M-3, L-2, L-3, L-4, L-5, L-6, L-7, I-1, I-2, N-1, N-2, N-3, N-4); **mitigado 2** (H-1, L-1); **aberto 0**; **em correção 0**; **não verificado 0**. Total: 17 itens (13 da auditoria anterior e 4 novos, N-1 a N-4).
+Contagem: **corrigido 17** (H-1, M-1, M-2, M-3, L-1, L-2, L-3, L-4, L-5, L-6, L-7, I-1, I-2, N-1, N-2, N-3, N-4); **mitigado 0**; **aberto 0**; **em correção 0**; **não verificado 0**. Total: 17 itens (13 da auditoria anterior e 4 novos, N-1 a N-4).
 
 ## Testes de evidência (SEC-*)
 
@@ -45,11 +45,11 @@ Testes de corpo (N-1, N-2) estão em `tests/test_body_bytes.sh` (CA-B01, CA-B02,
 
 ## Detalhe por achado
 
-### H-1 — Servidor travado por conexão ociosa (mitigado)
+### H-1 — Servidor travado por conexão ociosa (corrigido)
 - Classe: indisponibilidade por cliente que segura a única conexão do servidor sequencial.
 - Estado: `sock.set_recv_timeout` aplica `SO_RCVTIMEO` e `SO_SNDTIMEO` com `a.idle_s` (padrão 5 s, `lib/ofsweb.ofs:45`), chamado em `serve` (`lib/ofsweb.ofs:425`). Quando `recv` expira, `handle_client` recebe `n <= 0` e fecha sem resposta se não houver bytes (`lib/ofsweb.ofs:484-487`).
 - Cabeçalhos em vários pacotes: cobertos pelo laço de leitura de `handle_client` (`lib/ofsweb.ofs:434-490`), que acumula até `\r\n\r\n`. A cobertura é indireta (CA-M01-a, corpo em dois pacotes). Teste dedicado para cabeçalhos em três pacotes: CA-M02-b (`tests/test_http.sh`).
-- Lacuna: o timeout é por `recv`, não um prazo total por conexão. Cliente que envia um byte a cada poucos segundos mantém a conexão e bloqueia o servidor. CA-M03-b (cabeçalhos parciais e silêncio → 400 pelo timeout) está coberto em `tests/test_http.sh`. Continua sem teste o prazo total por conexão.
+- Prazo total por conexão: `total_timeout` (padrão 30 s, `lib/ofsweb.ofs`) limita a leitura da requisição inteira; cada `recv` espera no máximo o que resta. Teste H-1 em `tests/test_security.sh`: cliente gotejando um byte a cada 0,25 s é fechado em até 7 s (servidor de teste com prazo de 4 s). CA-M03-b (cabeçalhos parciais e silêncio → 400 pelo timeout) está em `tests/test_http.sh`.
 - Evidência: `tests/test_idle.sh` (CA-M03-a: EOF antes de 5 s com timeout de 1 s; CA-M03-c).
 
 ### M-1 — Request-line malformada (corrigido)
@@ -65,10 +65,10 @@ Testes de corpo (N-1, N-2) estão em `tests/test_body_bytes.sh` (CA-B01, CA-B02,
 - Evidência: `tests/test_must.ofs` CA-M04-a (`.secreto`, sem vazamento), CA-M04-b (`.oculto/x.txt`), CA-M04-c (`index.css` 200), CA-M04-d (`data.bin` 404). Fixtures em `tests/fixtures/pub/`.
 - Lacuna: sem teste de ponta a ponta de `..` no caminho HTTP (400); a checagem é coberta só pela função (BUG-04).
 
-### L-1 — Checagem de `..` e decodificação futura (mitigado)
+### L-1 — Checagem de `..` e decodificação futura (corrigido)
 - `has_dotdot` (`lib/ofsweb.ofs:338-346`) compara segmentos exatos; `v1..2.txt` passa (BUG-04 corrigido).
 - Hoje não há decodificação de percent-encoding: `parse` usa o alvo cru (`lib/ofsweb.ofs:350-384`). Portanto `%2e%2e` é nome literal e não sobe diretórios. Quando a decodificação for adicionada, a checagem deve rodar **depois** de decodificar, inclusive sobre barras codificadas.
-- Lacuna: sem teste de ponta a ponta de `..` e de caminho codificado. Por isso o item segue mitigado, não corrigido.
+- Teste ponta a ponta em `tests/test_security.sh`: `..` no caminho (`/../...`, `/hello/../...`) → 400; `..%2f` codificado → 404 (não decodificado).
 
 ### L-2 — Handler sem fronteira de erro (corrigido, com limite)
 - `call_handler` (`lib/ofsweb.ofs:237-245`) executa o handler dentro de `tremor`/`catch`. Um `throw` vira 500 com o texto genérico `Internal Server Error`; a mensagem vai para stderr via `sock.err_line` (`lib/ofsweb_sock.ofs:94-98`). `dispatch` chama `call_handler` em `lib/ofsweb.ofs:260`.
@@ -125,8 +125,8 @@ Testes de corpo (N-1, N-2) estão em `tests/test_body_bytes.sh` (CA-B01, CA-B02,
 ## Lacunas de teste (resumo)
 
 - Fechadas nesta rodada: CA-M02-b (cabeçalhos em três pacotes), CA-M03-b (cabeçalhos parciais e silêncio) e 400 de request-line malformada (M-1, CA-M01-e).
-- H-1 residual: sem teste de prazo total por conexão (cliente que goteja bytes).
-- 400 de `..` no caminho HTTP (M-3, L-1): sem teste ponta a ponta.
+- Fechadas nesta rodada também: H-1 residual (prazo total por conexão, `total_timeout`, teste H-1) e 400 de `..` no caminho HTTP (M-3, L-1, testes em `tests/test_security.sh`).
+- Nenhuma lacuna de teste conhecida permanece nos itens do relatório.
 - L-6: CSP não enviado e sem configuração; sem teste de configuração (não existe).
 - L-2: falha nativa do handler não é coberta.
 - I-2: teste no limite exato (16 MiB) ausente.

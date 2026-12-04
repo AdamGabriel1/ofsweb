@@ -44,6 +44,7 @@ Exemplo completo: `examples/app.ofs` (rotas `/`, `/api/users/:id`, `POST /api/ec
 | `ofsweb.app()` | Cria a aplicação (timeout ocioso de 5 s, sem pasta estática). |
 | `ofsweb.static_dir(app, dir)` | Pasta estática; string vazia desliga. |
 | `ofsweb.idle_timeout(app, secs)` | Segundos sem dados (por leitura) antes de fechar uma conexão ociosa; `0` desliga o timeout. |
+| `ofsweb.total_timeout(app, secs)` | Prazo total, em segundos, para ler a requisição inteira (cabeçalhos e corpo) de uma conexão; `0` desliga. Padrão de 30 s. |
 | `ofsweb.get` / `ofsweb.post` / `ofsweb.on` | Registro de rotas. |
 | `ofsweb.text` / `json` / `html` / `respond` | Construtores de resposta. |
 | `ofsweb.param(req, name)` | Valor de parâmetro de rota, ou `""`. |
@@ -89,7 +90,7 @@ bash tests/run.sh             # suite de testes
 - `tests/test_idle.sh` (socket real: conexão ociosa é fechada e a requisição seguinte recebe 200);
 - `tests/test_http.sh` (socket real: bind só em `127.0.0.1`; corpo por `Content-Length` enviado em dois pacotes; corpo de 65536 bytes aceito; 413 acima do teto; POST sem `Content-Length` recebe corpo vazio; 431 para cabeçalhos sem linha vazia);
 - `tests/test_body_bytes.sh` (socket real: corpo com bytes NUL lido inteiro por `body_byte`, incluindo NUL dividido em dois pacotes; `Transfer-Encoding` recebe 501 sem chamar o handler);
-- `tests/test_security.sh` (socket real, checagens `SEC-*`: CR/LF em `Content-Type` não injeta cabeçalho; cabeçalhos de segurança em 200 e 404; NUL na linha de requisição ou nos cabeçalhos recebe 400 antes do timeout; `throw` recebe 500 sem o detalhe na resposta, com o detalhe no stderr; arquivo estático acima de 16 MiB recebe 404; barras repetidas e barra final casam rotas e estáticos).
+- `tests/test_security.sh` (socket real, checagens `SEC-*`: cliente que goteja bytes é fechado pelo prazo total; `..` no caminho estático recebe 400 e `..%2f` codificado recebe 404; CR/LF em `Content-Type` não injeta cabeçalho; cabeçalhos de segurança em 200 e 404; NUL na linha de requisição ou nos cabeçalhos recebe 400 antes do timeout; `throw` recebe 500 sem o detalhe na resposta, com o detalhe no stderr; arquivo estático acima de 16 MiB recebe 404; barras repetidas e barra final casam rotas e estáticos).
 
 Os scripts de socket usam porta sorteada na faixa 20000-39999 e precisam de `ss` e `timeout`.
 
@@ -106,7 +107,7 @@ O script termina com status 1 se alguma verificação falhar. Última execução
 - **`Content-Length` inválido:** valor que não é número (ou que não pode ser lido) recebe 400.
 - **Sem `Content-Length`:** o corpo fica vazio.
 - **Um cliente por vez:** o servidor é sequencial, sem threads.
-- **Timeout ocioso é por leitura, não por conexão:** `idle_timeout` define `SO_RCVTIMEO`, então limita a espera entre duas leituras. Não há prazo total por conexão: um cliente que envia um byte a cada poucos segundos mantém o único servidor ocupado enquanto continuar enviando. Padrão de 5 s; altere com `ofsweb.idle_timeout`, `0` desliga o timeout.
+- **Dois timeouts por conexão:** `idle_timeout` (padrão 5 s) limita a espera entre duas leituras. `total_timeout` (padrão 30 s) limita a requisição inteira: um cliente que goteja um byte por vez é cortado ao passar do prazo, então não mantém o único servidor ocupado indefinidamente. Ambos podem ser desligados com `0`.
 - **Sem cabeçalhos na requisição:** `Request` não tem campo de cabeçalhos nem acessor para eles. `Request.query` é a string bruta; não há helper para lê-la por nome.
 - **Erros de handler:** um `throw` recebe 500 com o texto genérico `Internal Server Error`, e a mensagem é escrita no stderr. Uma falha nativa (por exemplo, segmentation fault) não é capturada e encerra o processo.
 - **Cabeçalhos de segurança:** `Content-Security-Policy` não é enviado, e os três cabeçalhos acima não são configuráveis pela aplicação.

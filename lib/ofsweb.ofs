@@ -35,6 +35,7 @@ monolith App {
     routes:  Array<Route>
     pub:     obsidian
     idle_s:  stone
+    total_s: stone
 }
 
 namespace ofsweb {
@@ -43,12 +44,20 @@ namespace ofsweb {
         a.routes = [];
         a.pub = "";
         a.idle_s = 5;
+        a.total_s = 30;
         return a;
     }
 
     // Segundos sem dados antes de fechar uma conexao ociosa (0 desliga).
     vein idle_timeout(a: App, secs: stone) -> void {
         a.idle_s = secs;
+    }
+
+    // Prazo total, em segundos, para ler a requisicao inteira (cabecalhos e corpo)
+    // de uma conexao. Um cliente que goteja bytes nao passa desse limite (H-1).
+    // 0 desliga o prazo total e deixa so o timeout ocioso.
+    vein total_timeout(a: App, secs: stone) -> void {
+        a.total_s = secs;
     }
 
     // Pasta de arquivos estaticos (ex.: "public/"); vazio desliga.
@@ -442,6 +451,8 @@ namespace ofsweb {
         forge len: stone = 0;
         forge hdr_end: stone = -1;
         forge clen: stone = 0;
+        // prazo total da requisicao (H-1): cada recv espera no maximo o que resta
+        forge t0 = sock.mono_ms();
         while (true) {
             if (hdr_end < 0) {
                 hdr_end = header_end(raw, len);
@@ -477,6 +488,17 @@ namespace ofsweb {
                     respond_request(a, client, raw, buf, hdr_end, clen);
                     return;
                 }
+            }
+            if (a.total_s > 0) {
+                forge left_ms = a.total_s * 1000 - (sock.mono_ms() - t0);
+                if (left_ms <= 0) {
+                    // prazo esgotado: com bytes recebidos, responde 400 (como o timeout ocioso)
+                    if (len > 0) { send_status(client, 400); }
+                    return;
+                }
+                forge wait_s = (left_ms + 999) / 1000;
+                if (a.idle_s > 0 && a.idle_s < wait_s) { wait_s = a.idle_s; }
+                sock.set_recv_timeout(client, wait_s);
             }
             // o buffer tem NUL no fim (memset), entao cap - 1 bytes sao seguros
             forge n = sock.recv_into(client, buf, len, cap - 1);
