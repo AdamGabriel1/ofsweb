@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Instalador da linguagem OFS (release v3.0.6) para Linux.
-# Usa o pacote oficial da release (apt, dnf ou zypper). Arch/CachyOS (pacman)
-# e distros sem pacote recebem o build a partir do código-fonte com clang:
-# o .pkg.tar.zst oficial é rejeitado pelo pacman ("faltando metadados do pacote").
-# No build do fonte, o padrão é o modo usuário (sem sudo): fonte e binários em
-# ~/.local/share/ofs e wrapper em ~/.local/bin. --system copia para o sistema.
+# Instalador da linguagem OFS (release v3.0.11) para Linux.
+# Usa o pacote oficial da release (apt, dnf, zypper e pacman). No Arch/CachyOS o
+# pacote é instalado com 'pacman -U --overwrite' limitado aos caminhos do OFS, para
+# que o pacman seja o dono dos arquivos e não fique atrás de um ~/.local/bin/ofs antigo.
+# Distros sem pacote, ou --fonte, fazem o build a partir do código-fonte com clang:
+# no modo usuário (padrão do build) fonte e binários ficam em ~/.local/share/ofs e o
+# wrapper em ~/.local/bin, que sombreia /usr/bin no PATH. --system copia para o sistema.
 set -euo pipefail
 
-OFS_VERSION="3.0.6"
+OFS_VERSION="3.0.11"
 REPO="Samwns/Obsidian-Fault-Script"
 BASE_URL="https://github.com/${REPO}/releases/download/v${OFS_VERSION}"
 SRC_URL="https://github.com/${REPO}.git"
@@ -29,6 +30,7 @@ DRY_RUN=0
 UNINSTALL=0
 ASSUME_YES=0
 SYSTEM=0
+FONTE=0
 WORKDIR=""
 
 log()   { printf '[info] %s\n' "$*"; }
@@ -46,16 +48,18 @@ usage() {
   cat <<TXT
 Uso: $(basename "$0") [opções]
 
-Instala a linguagem OFS v${OFS_VERSION}. Apt, dnf e zypper usam o pacote oficial
-da release (com sudo). Arch/CachyOS (pacman) e distros sem pacote usam build do
-código-fonte com clang, sem sudo, em modo usuário:
+Instala a linguagem OFS v${OFS_VERSION}. Apt, dnf, zypper e pacman usam o pacote oficial
+da release (com sudo). Distros sem pacote usam build do código-fonte com clang.
+Com --fonte, o Arch/CachyOS também usa build do fonte, sem sudo, em modo usuário:
   fonte:    ~/.local/share/ofs/src
   binários: ~/.local/share/ofs/build (ofscc, magma.o)
   wrapper:  ~/.local/bin/ofs, com as variáveis em ~/.local/bin/ofs.env
             (faça '. ~/.local/bin/ofs.env' antes de usar o wrapper)
+            (atenção: o wrapper sombreia /usr/bin/ofs no PATH)
 Um build já presente é reutilizado.
 
 Opções:
+  --fonte       (pacman) build do código-fonte em vez do pacote oficial
   --dry-run     mostra o que seria feito, sem alterar nada
   --system      (build do fonte) também copia para o sistema, com sudo e
                 confirmação: /usr/lib/ofs/ofscc, /usr/lib/ofs/magma.o,
@@ -78,6 +82,7 @@ while [ $# -gt 0 ]; do
     --uninstall) UNINSTALL=1 ;;
     --yes)       ASSUME_YES=1 ;;
     --system)    SYSTEM=1 ;;
+    --fonte)     FONTE=1 ;;
     --help|-h)   usage; exit 0 ;;
     *) erro "opção desconhecida: $1"; usage >&2; exit 2 ;;
   esac
@@ -182,7 +187,9 @@ install_clang_cmd() {
 install_pkg_cmd() {
   local path="$1"
   case "$FAMILY" in
-    pacman) run sudo pacman -U --needed "$path" ;;
+    # --overwrite limitado aos caminhos do OFS: arquivos órfãos de instalações manuais
+    # antigas são substituídos; arquivos de outros pacotes não são afetados.
+    pacman) run sudo pacman -U --needed --overwrite '/usr/bin/ofs,/usr/lib/ofs/*,/usr/share/ofs/*' "$path" ;;
     apt)    run sudo apt-get install -y "$path" ;;
     dnf)    run sudo dnf install -y "$path" ;;
     zypper) run sudo zypper install -y "$path" ;;
@@ -361,7 +368,7 @@ desinstala_sistema() {
 
 do_uninstall() {
   local owner=""
-  if [ "$FAMILY" = pacman ] || [ "$FAMILY" = unknown ]; then
+  if [ "$FAMILY" = unknown ] || { [ "$FAMILY" = pacman ] && [ "$FONTE" -eq 1 ]; }; then
     if [ "$SYSTEM" -eq 1 ]; then
       desinstala_sistema
     else
@@ -395,9 +402,9 @@ do_uninstall() {
 }
 
 do_install() {
-  # Arch/CachyOS: o .pkg.tar.zst oficial não instala com pacman -U; build do fonte
-  # no modo usuário (sem sudo). --system copia o resultado para o sistema depois.
-  if [ "$FAMILY" = unknown ] || [ "$FAMILY" = pacman ]; then
+  # Build do fonte (distro sem pacote, ou pacman com --fonte), no modo usuário (sem sudo).
+  # --system copia o resultado para o sistema depois.
+  if [ "$FAMILY" = unknown ] || { [ "$FAMILY" = pacman ] && [ "$FONTE" -eq 1 ]; }; then
     source_build
     instala_usuario
     if [ "$SYSTEM" -eq 1 ]; then
@@ -432,7 +439,10 @@ do_install() {
 
   log "gerenciador: $FAMILY"
   confirm
-  install_clang_cmd
+  # clang só é necessário no build do fonte; o pacote pacman não precisa dele.
+  if [ "$FAMILY" != pacman ]; then
+    install_clang_cmd
+  fi
   install_pkg_cmd "$PKG_PATH"
 
   if [ "$DRY_RUN" -eq 1 ]; then
@@ -442,8 +452,8 @@ do_install() {
   fi
 }
 
-if [ "$SYSTEM" -eq 1 ] && [ "$FAMILY" != pacman ] && [ "$FAMILY" != unknown ]; then
-  erro "--system vale só para o build do código-fonte (Arch/CachyOS ou distro sem pacote); nesta distro use o pacote oficial"
+if [ "$SYSTEM" -eq 1 ] && [ "$FONTE" -eq 0 ] && [ "$FAMILY" != unknown ]; then
+  erro "--system vale só para o build do código-fonte (--fonte no Arch/CachyOS ou distro sem pacote); nesta distro use o pacote oficial"
   exit 2
 fi
 
