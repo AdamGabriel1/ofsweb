@@ -1,0 +1,26 @@
+// Templates ({{nome}} com escape) e validacao de formulario (fase 2, item #12).
+attach {F:../lib/ofsweb.ofs}
+
+core main() {
+    forge chaves: Array<obsidian> = ["nome", "tag"];
+    forge valores: Array<obsidian> = ["Ana <b>", "a&b\"c'"];
+    echo("render=" + ofsweb.render("Oi {{nome}}, {{tag}}!", chaves, valores));
+    echo("ausente=[" + ofsweb.render("x{{nada}}y", chaves, valores) + "]");
+    echo("sem fecho=" + ofsweb.render("ok {{nome", chaves, valores));
+    echo("texto sem chaves=" + ofsweb.render("so texto } {", chaves, valores));
+    echo("html_esc=" + ofsweb.html_esc("<'\">&"));
+
+    forge e: Array<obsidian> = [];
+    ofsweb.exige(e, "nome", "");
+    ofsweb.exige_tamanho(e, "senha", "abc", 8, 20);
+    ofsweb.exige_inteiro(e, "idade", "12a");
+    ofsweb.exige_email(e, "email", "ana@exemplo");
+    ofsweb.exige(e, "ok", "valor");
+    ofsweb.exige_tamanho(e, "pin", "1234", 4, 4);
+    ofsweb.exige_inteiro(e, "qtd", "-7");
+    ofsweb.exige_email(e, "mail2", "ana@exemplo.com");
+    echo("erros=" + ofs_array_len(e));
+    echo("erro0=" + ofs_array_get(e, 0));
+    echo("erro1=" + ofs_array_get(e, 1));
+    echo("erro2=" + ofs_array_get(e, 2));
+}

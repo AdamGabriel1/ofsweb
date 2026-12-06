@@ -49,6 +49,9 @@ Full example: `examples/app.ofs` (routes `/`, `/api/users/:id`, `POST /api/echo`
 | `ofsweb.text` / `json` / `html` / `respond` | Response builders. |
 | `ofsweb.param(req, name)` | Route parameter value, or `""`. |
 | `ofsweb.json_str(s)` | JSON string escaping. |
+| `ofsweb.html_esc(s)` | HTML escaping (`& < > " '`) for text and attributes. |
+| `ofsweb.render(tpl, chaves, valores)` | Replaces `{{nome}}` with the escaped value (missing name gives empty text; unclosed `{{` is kept literal). |
+| `ofsweb.exige` / `exige_tamanho` / `exige_inteiro` / `exige_email` | Form validation: each adds `campo: mensagem` to the `erros` array when the check fails. |
 | `ofsweb.body_len(req)` | Body size in bytes (the `Content-Length` announced by the client). |
 | `ofsweb.body_byte(req, i)` | Byte `i` of the body as 0..255, or -1 outside `0..body_len-1`. Works with NUL bytes. |
 | `ofsweb.serve(app, port)` | Starts the server loop on `127.0.0.1` (returns 2 if the port cannot be bound). |

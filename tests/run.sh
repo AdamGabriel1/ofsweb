@@ -30,5 +30,6 @@ if bash tests/test_body_bytes.sh; then :; else status=1; fi
 if bash tests/test_security.sh; then :; else status=1; fi
 if bash tests/test_site.sh; then :; else status=1; fi
 check tests/test_phase2.ofs tests/expected_phase2.txt
+check tests/test_template.ofs tests/expected_template.txt
 if bash tests/test_phase2.sh; then :; else status=1; fi
 exit $status

@@ -1,0 +1,9 @@
+render=Oi Ana &lt;b&gt;, a&amp;b&quot;c&#39;!
+ausente=[xy]
+sem fecho=ok {{nome
+texto sem chaves=so texto } {
+html_esc=&lt;&#39;&quot;&gt;&amp;
+erros=4
+erro0=nome: obrigatorio
+erro1=senha: tamanho entre 8 e 20
+erro2=idade: deve ser inteiro

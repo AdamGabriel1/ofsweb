@@ -741,6 +741,87 @@ namespace ofsweb {
         return query(req, name);
     }
 
+    // Escapa texto para HTML (& < > " '), para uso em corpo e atributos.
+    vein html_esc(s: obsidian) -> obsidian {
+        forge out: obsidian = "";
+        forge i: stone = 0;
+        while (i < ofs_str_len(s)) {
+            forge c = ofs_str_char_at(s, i);
+            if (c == 38) { out = out + "&amp;"; }
+            else if (c == 60) { out = out + "&lt;"; }
+            else if (c == 62) { out = out + "&gt;"; }
+            else if (c == 34) { out = out + "&quot;"; }
+            else if (c == 39) { out = out + "&#39;"; }
+            else { out = out + ofs_str_substr(s, i, 1); }
+            i = i + 1;
+        }
+        return out;
+    }
+
+    // Valor de `nome` em chaves/valores paralelos, ou "" se ausente.
+    vein tpl_value(chaves: Array<obsidian>, valores: Array<obsidian>, nome: obsidian) -> obsidian {
+        forge i: stone = 0;
+        while (i < ofs_array_len(chaves)) {
+            if (ofs_str_eq(ofs_array_get(chaves, i), nome)) { return ofs_array_get(valores, i); }
+            i = i + 1;
+        }
+        return "";
+    }
+
+    // Posicao de "}}" a partir de `from` em s, ou -1.
+    vein tpl_close(s: obsidian, from: stone) -> stone {
+        forge k: stone = from;
+        while (k + 1 < ofs_str_len(s)) {
+            if (ofs_str_char_at(s, k) == 125 && ofs_str_char_at(s, k + 1) == 125) { return k; }
+            k = k + 1;
+        }
+        return -1;
+    }
+
+    // Substitui {{nome}} por valor escapado. Nome ausente vira vazio. Sem "}}" de fechamento,
+    // o resto do texto sai literal. Chaves e valores sao arrays paralelos.
+    vein render(tpl: obsidian, chaves: Array<obsidian>, valores: Array<obsidian>) -> obsidian {
+        forge out: obsidian = "";
+        forge n = ofs_str_len(tpl);
+        forge i: stone = 0;
+        while (i < n) {
+            if (i + 1 < n && ofs_str_char_at(tpl, i) == 123 && ofs_str_char_at(tpl, i + 1) == 123) {
+                forge fecha = tpl_close(tpl, i + 2);
+                if (fecha < 0) {
+                    return out + ofs_str_substr(tpl, i, n - i);
+                }
+                forge nome = ofs_str_substr(tpl, i + 2, fecha - (i + 2));
+                out = out + html_esc(tpl_value(chaves, valores, nome));
+                i = fecha + 2;
+            } else {
+                out = out + ofs_str_substr(tpl, i, 1);
+                i = i + 1;
+            }
+        }
+        return out;
+    }
+
+    // Validacao de formulario: cada funcao acrescenta uma mensagem em `erros` quando falha.
+    vein erro_se(erros: Array<obsidian>, falhou: bool, campo: obsidian, msg: obsidian) -> void {
+        if (falhou) { ofs_array_push(erros, campo + ": " + msg); }
+    }
+
+    vein exige(erros: Array<obsidian>, campo: obsidian, valor: obsidian) -> void {
+        erro_se(erros, ofs_str_len(valor) == 0, campo, "obrigatorio");
+    }
+
+    vein exige_tamanho(erros: Array<obsidian>, campo: obsidian, valor: obsidian, lo: stone, hi: stone) -> void {
+        erro_se(erros, !len_between(valor, lo, hi), campo, "tamanho entre " + lo + " e " + hi);
+    }
+
+    vein exige_inteiro(erros: Array<obsidian>, campo: obsidian, valor: obsidian) -> void {
+        erro_se(erros, !is_int(valor), campo, "deve ser inteiro");
+    }
+
+    vein exige_email(erros: Array<obsidian>, campo: obsidian, valor: obsidian) -> void {
+        erro_se(erros, !is_email_like(valor), campo, "e-mail invalido");
+    }
+
     // Verdadeiro se `s` for um inteiro (sinal opcional, so digitos).
     vein is_int(s: obsidian) -> bool {
         forge n = ofs_str_len(s);
