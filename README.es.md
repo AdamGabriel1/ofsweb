@@ -90,11 +90,11 @@ bash tests/run.sh             # suite de pruebas
 - `tests/test_idle.sh` (socket real: una conexión inactiva se cierra y la siguiente petición recibe 200);
 - `tests/test_http.sh` (socket real: bind solo en `127.0.0.1`; cuerpo por `Content-Length` enviado en dos paquetes; cuerpo de 65536 bytes aceptado; 413 por encima del límite; POST sin `Content-Length` recibe cuerpo vacío; 431 para cabeceras sin línea vacía);
 - `tests/test_body_bytes.sh` (socket real: cuerpo con bytes NUL leído completo por `body_byte`, incluido un NUL dividido en dos paquetes; `Transfer-Encoding` chunked se decodifica y llama al handler);
-- `tests/test_security.sh` (socket real, comprobaciones `SEC-*`: un cliente que envía bytes poco a poco se cierra por el plazo total; `..` en la ruta estática recibe 400 y `..%2f` codificado recibe 404; CR/LF en `Content-Type` no inyecta cabeceras; cabeceras de seguridad en 200 y 404; NUL en la línea de petición o en las cabeceras recibe 400 antes del timeout; un `throw` recibe 500 sin el detalle en la respuesta, con el detalle en stderr; archivo estático por encima de 16 MiB recibe 404; barras repetidas y barra final coinciden en rutas y estáticos).
+- `tests/test_security.sh` (socket real, comprobaciones `SEC-*`: un cliente que envía bytes poco a poco se cierra por el plazo total; `..` en la ruta estática recibe 400, `..%2f` codificado también recibe 400 (la ruta se decodifica antes), y la decodificación de porcentaje en rutas y estáticos (`%41`, `%2F` no separa segmento de ruta, `%2e%2e` recibe 400, `%252e` no se decodifica dos veces, `%00` y CR/LF se convierten en `?`); CR/LF en `Content-Type` no inyecta cabeceras; cabeceras de seguridad en 200 y 404; NUL en la línea de petición o en las cabeceras recibe 400 antes del timeout; un `throw` recibe 500 sin el detalle en la respuesta, con el detalle en stderr; archivo estático por encima de 16 MiB recibe 404; barras repetidas y barra final coinciden en rutas y estáticos).
 
 Los scripts de socket usan un puerto aleatorio en el rango 20000-39999 y necesitan `ss` y `timeout`.
 
-El script termina con estado 1 si alguna verificación falla. Última ejecución completa de este estado (2026-12-04): todas las verificaciones imprimieron PASS y el estado de salida fue 0.
+El script termina con estado 1 si alguna verificación falla. Ejecute `PATH=$HOME/.local/bin:$PATH bash tests/run.sh` (unos 2 minutos) y lea las líneas PASS/FAIL y el estado de salida (0 significa que todas las verificaciones pasaron).
 
 ## Limitaciones conocidas (estado actual)
 
@@ -116,10 +116,13 @@ El script termina con estado 1 si alguna verificación falla. Última ejecución
   - una ruta que termina en `/` se convierte en `index.html`;
   - solo se sirven las extensiones `.html`, `.css`, `.js`, `.json`, `.svg` y `.png`; las demás responden 404;
   - cualquier segmento de la ruta que empiece por `.` (dotfiles, `.git/`) responde 404;
+  - la ruta se decodifica una vez antes de estas reglas (`+` se mantiene; los bytes decodificados fuera de 32..126 pasan a `?`, y los bytes de control brutos 0..31 y 127 también pasan a `?`; el UTF-8 bruto se mantiene), así que `%2e%2e` es un segmento `..` y responde 400, y `%2e` es un dotfile y responde 404;
+  - `%2F` en una ruta estática pasa a `/` (separador de directorio), a diferencia de los segmentos de ruta (ver ADR 0001, punto 3);
   - un segmento `..` responde 400;
   - los directorios responden 404;
   - los archivos mayores de 16 MiB (16777216 bytes) responden 404 sin leerse; los archivos menores se leen completos en memoria en cada petición.
-- **Rutas:** la coincidencia de rutas ignora segmentos vacíos y la barra final. En los estáticos se mantienen las barras repetidas, que el sistema de archivos trata como equivalentes.
+- **Rutas:** la coincidencia de rutas ignora segmentos vacíos y la barra final. Los segmentos de ruta se decodifican por porcentaje antes de comparar (el patrón no); `%2F` no separa segmentos, así que `/x%2Fy` no coincide con `/x/y`. En los estáticos se mantienen las barras repetidas, que el sistema de archivos trata como equivalentes.
+- **Cambio de compatibilidad (ADR 0001):** la ruta se decodifica por porcentaje antes de comparar, así que un `%` literal en una ruta o nombre de archivo deja de coincidir. `/a%20b` ya no coincide con la ruta `/a%20b`, y el archivo `a%20b.css` ya no se sirve en `/a%20b.css`. Para llegar a un `%` literal, codifíquelo como `%25`: la petición `/a%2520b` (o `/a%2520b.css`) coincide con la ruta `/a%20b` (o sirve `a%20b.css`).
 - **Línea de petición malformada:** responde 400.
 - **No implementado:** HTTPS, pipelining (una segunda petición en el mismo paquete cierra la conexión), trailers de chunked, rutas por expresión regular y sesiones fuera de la memoria (se pierden al reiniciar). Otras codificaciones de `Transfer-Encoding` responden 501.
 
@@ -138,7 +141,7 @@ Pruebas: `tests/test_phase2.ofs` (en proceso) y `tests/test_phase2.sh` (socket).
 
 - **Keep-alive:** HTTP/1.1 mantiene la conexión abierta, salvo `Connection: close` en la petición; HTTP/1.0 cierra, salvo `Connection: keep-alive`. Si sobran bytes en el mismo paquete (pipelining), la conexión se cierra.
 - **Sesiones (en memoria):** `session(app, req)` devuelve un `SessionRef` (cookie `ofs_sid`, 128 bits aleatorios); `session_get`, `session_set`, `session_end` y `session_cookie(s, res)` (añade `Set-Cookie` solo en sesiones nuevas). El almacén usa un bloqueo `clasp` y guarda como máximo `sess_max` (1000) sesiones.
-- **Formularios:** `form(req, "nombre")` lee cuerpos urlencoded; `url_decode(s)`. Los bytes fuera de ASCII imprimible se decodifican como `?` (UTF-8 en `%XX` no se reconstruye).
+- **Formularios:** `form(req, "nombre")` lee cuerpos urlencoded; `url_decode(s)`. Los bytes fuera de ASCII imprimible se decodifican como `?` (UTF-8 en `%XX` no se reconstruye). `query(req, "nombre")` lee un parámetro de la query string con `+` y `%XX` decodificados (`query_param` es un alias).
 - **Validación:** `is_int(s)`, `len_between(s, lo, hi)`, `is_email_like(s)` (comprobación ligera, no es RFC 5322).
 - **Concurrencia:** `serve_pool(app, puerto, workers)`, solo con build nativo (`ofs build`). Los handlers deben ser thread-safe.
 

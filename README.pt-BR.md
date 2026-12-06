@@ -90,11 +90,11 @@ bash tests/run.sh             # suite de testes
 - `tests/test_idle.sh` (socket real: conexão ociosa é fechada e a requisição seguinte recebe 200);
 - `tests/test_http.sh` (socket real: bind só em `127.0.0.1`; corpo por `Content-Length` enviado em dois pacotes; corpo de 65536 bytes aceito; 413 acima do teto; POST sem `Content-Length` recebe corpo vazio; 431 para cabeçalhos sem linha vazia);
 - `tests/test_body_bytes.sh` (socket real: corpo com bytes NUL lido inteiro por `body_byte`, incluindo NUL dividido em dois pacotes; `Transfer-Encoding` chunked é decodificado e chama o handler);
-- `tests/test_security.sh` (socket real, checagens `SEC-*`: cliente que goteja bytes é fechado pelo prazo total; `..` no caminho estático recebe 400 e `..%2f` codificado recebe 404; CR/LF em `Content-Type` não injeta cabeçalho; cabeçalhos de segurança em 200 e 404; NUL na linha de requisição ou nos cabeçalhos recebe 400 antes do timeout; `throw` recebe 500 sem o detalhe na resposta, com o detalhe no stderr; arquivo estático acima de 16 MiB recebe 404; barras repetidas e barra final casam rotas e estáticos).
+- `tests/test_security.sh` (socket real, checagens `SEC-*`: cliente que goteja bytes é fechado pelo prazo total; `..` no caminho estático recebe 400, `..%2f` codificado também recebe 400 (o caminho é decodificado antes), e a decodificação de percentual em rotas e estáticos (`%41`, `%2F` não separa segmento de rota, `%2e%2e` recebe 400, `%252e` não é decodificado duas vezes, `%00` e CR/LF viram `?`); CR/LF em `Content-Type` não injeta cabeçalho; cabeçalhos de segurança em 200 e 404; NUL na linha de requisição ou nos cabeçalhos recebe 400 antes do timeout; `throw` recebe 500 sem o detalhe na resposta, com o detalhe no stderr; arquivo estático acima de 16 MiB recebe 404; barras repetidas e barra final casam rotas e estáticos).
 
 Os scripts de socket usam porta sorteada na faixa 20000-39999 e precisam de `ss` e `timeout`.
 
-O script termina com status 1 se alguma verificação falhar. Última execução completa deste estado (2026-12-04): todas as verificações imprimiram PASS e o status de saída foi 0.
+O script termina com status 1 se alguma verificação falhar. Execute `PATH=$HOME/.local/bin:$PATH bash tests/run.sh` (cerca de 2 minutos) e leia as linhas PASS/FAIL e o status de saída (0 significa que todas as verificações passaram).
 
 ## Limitações conhecidas (estado atual)
 
@@ -116,10 +116,13 @@ O script termina com status 1 se alguma verificação falhar. Última execução
   - caminho terminado em `/` vira `index.html`;
   - só são servidas as extensões `.html`, `.css`, `.js`, `.json`, `.svg` e `.png`; as demais respondem 404;
   - qualquer segmento do caminho que começa com `.` (dotfiles, `.git/`) responde 404;
+  - o caminho é decodificado uma vez antes destas regras (`+` continua `+`; bytes decodificados fora de 32..126 viram `?`, e bytes brutos de controle 0..31 e 127 também viram `?`; UTF-8 bruto é mantido), então `%2e%2e` é um segmento `..` e responde 400, e `%2e` é dotfile e responde 404;
+  - `%2F` em caminho estático vira `/` (separador de diretório), diferente dos segmentos de rota (ver ADR 0001, item 3);
   - segmento `..` responde 400;
   - diretórios respondem 404;
   - arquivos maiores que 16 MiB (16777216 bytes) respondem 404 sem serem lidos; arquivos menores são lidos inteiros na memória a cada requisição.
-- **Caminhos:** o casamento de rotas ignora segmentos vazios e a barra final. Nos estáticos, barras repetidas são mantidas, pois o sistema de arquivos as trata como equivalentes.
+- **Caminhos:** o casamento de rotas ignora segmentos vazios e a barra final. Segmentos de rota são decodificados por percentual antes do casamento (o padrão não é); `%2F` não separa segmento, então `/x%2Fy` não casa `/x/y`. Nos estáticos, barras repetidas são mantidas, pois o sistema de arquivos as trata como equivalentes.
+- **Quebra de compatibilidade (ADR 0001):** o caminho é decodificado por percentual antes do casamento, então um `%` literal em rota ou nome de arquivo deixa de casar. `/a%20b` não casa mais a rota `/a%20b`, e o arquivo `a%20b.css` não é mais servido em `/a%20b.css`. Para alcançar um `%` literal, codifique como `%25`: a requisição `/a%2520b` (ou `/a%2520b.css`) casa a rota `/a%20b` (ou serve `a%20b.css`).
 - **Linha de requisição malformada:** responde 400.
 - **Não implementado:** HTTPS, pipelining (um segundo pedido no mesmo pacote fecha a conexão), trailers de chunked, rotas por regex e sessões fora da memória (somem ao reiniciar). Outras codificações de `Transfer-Encoding` respondem 501.
 
@@ -138,7 +141,7 @@ Testes: `tests/test_phase2.ofs` (em processo) e `tests/test_phase2.sh` (socket).
 
 - **Keep-alive:** HTTP/1.1 mantém a conexão aberta, salvo `Connection: close` na requisição; HTTP/1.0 fecha, salvo `Connection: keep-alive`. Se sobrarem bytes no mesmo pacote (pipelining), a conexão fecha.
 - **Sessões (em memória):** `session(app, req)` devolve um `SessionRef` (cookie `ofs_sid`, 128 bits aleatórios); `session_get`, `session_set`, `session_end` e `session_cookie(s, res)` (adiciona `Set-Cookie` só em sessões novas). O armazenamento usa trava `clasp` e guarda no máximo `sess_max` (1000) sessões.
-- **Formulários:** `form(req, "nome")` lê corpos urlencoded; `url_decode(s)`. Bytes fora do ASCII imprimível viram `?` (UTF-8 em `%XX` não é reconstruído).
+- **Formulários:** `form(req, "nome")` lê corpos urlencoded; `url_decode(s)`. Bytes fora do ASCII imprimível viram `?` (UTF-8 em `%XX` não é reconstruído). `query(req, "nome")` lê um parâmetro da query string com `+` e `%XX` decodificados (`query_param` é alias).
 - **Validação:** `is_int(s)`, `len_between(s, lo, hi)`, `is_email_like(s)` (checagem leve, não é RFC 5322).
 - **Concorrência:** `serve_pool(app, porta, workers)`, só com build nativo (`ofs build`). Os handlers precisam ser thread-safe.
 

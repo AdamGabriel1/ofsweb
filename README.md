@@ -90,11 +90,11 @@ bash tests/run.sh             # test suite
 - `tests/test_idle.sh` (real socket: an idle connection is closed, and the next request gets 200);
 - `tests/test_http.sh` (real socket: bind on `127.0.0.1` only; body by `Content-Length` sent in two packets; 65536-byte body accepted; 413 above the limit; POST without `Content-Length` gets an empty body; 431 for headers without a blank line);
 - `tests/test_body_bytes.sh` (real socket: a body with NUL bytes is read whole through `body_byte`, including a NUL split across two packets; `Transfer-Encoding` chunked is decoded and calls the handler);
-- `tests/test_security.sh` (real socket, `SEC-*` checks: a client that drips bytes is closed by the total deadline; `..` in the static path gets 400 and an encoded `..%2f` gets 404; CR/LF in `Content-Type` does not inject a header; security headers on 200 and 404; NUL in the request line or headers gets 400 before the timeout; a `throw` gets 500 without the detail in the response, with the detail in stderr; static file above 16 MiB gets 404; repeated slashes and trailing slash match routes and static files).
+- `tests/test_security.sh` (real socket, `SEC-*` checks: a client that drips bytes is closed by the total deadline; `..` in the static path gets 400, an encoded `..%2f` also gets 400 (the path is decoded first), and percent-decoding in routes and static paths (`%41` matches `/A`, `%2F` does not split a route segment, `%2e%2e` gets 400, `%252e` is not decoded twice, `%00` and CR/LF become `?`); CR/LF in `Content-Type` does not inject a header; security headers on 200 and 404; NUL in the request line or headers gets 400 before the timeout; a `throw` gets 500 without the detail in the response, with the detail in stderr; static file above 16 MiB gets 404; repeated slashes and trailing slash match routes and static files).
 
 The socket scripts use a random port in the 20000-39999 range and need `ss` and `timeout`.
 
-The script exits with status 1 if any check fails. Last full run of this state (2026-12-04): every check printed PASS and the exit status was 0.
+The script exits with status 1 if any check fails. Run `PATH=$HOME/.local/bin:$PATH bash tests/run.sh` (about 2 minutes) and read the PASS/FAIL lines and the exit status (0 means all checks passed).
 
 ## Known limitations (current state)
 
@@ -117,10 +117,13 @@ The script exits with status 1 if any check fails. Last full run of this state (
   - a path ending in `/` maps to `index.html`;
   - only `.html`, `.css`, `.js`, `.json`, `.svg` and `.png` are served; other extensions return 404;
   - any path segment starting with `.` (dotfiles, `.git/`) returns 404;
+  - the path is percent-decoded once before these checks (`+` stays `+`; decoded bytes outside 32..126 become `?`, and raw control bytes 0..31 and 127 become `?` too; raw UTF-8 bytes are kept), so `%2e%2e` is a `..` segment and returns 400, and `%2e` is a dotfile and returns 404;
+  - `%2F` in a static path becomes `/` (a directory separator), unlike route segments (see ADR 0001, item 3);
   - a `..` segment returns 400;
   - directories return 404;
   - files larger than 16 MiB (16777216 bytes) return 404 without being read; smaller files are read whole into memory for each request.
-- **Paths:** route matching ignores empty segments and a trailing slash. Static paths keep repeated slashes, which the file system treats as equivalent.
+- **Paths:** route matching ignores empty segments and a trailing slash. Route segments are percent-decoded before matching (the pattern is not), and `%2F` does not split a segment: `/x%2Fy` does not match `/x/y`. Static paths keep repeated slashes, which the file system treats as equivalent.
+- **Compatibility change (ADR 0001):** paths are percent-decoded before matching, so a literal `%` in a route or file name no longer matches. `/a%20b` is no longer matched by a route `/a%20b`, and a file `a%20b.css` is no longer served under `/a%20b.css`. To reach a literal `%`, encode it as `%25`: request `/a%2520b` (or `/a%2520b.css`) matches the route `/a%20b` (or serves `a%20b.css`).
 - **Malformed request line:** responds 400.
 - **Not implemented:** HTTPS, pipelining (a second request in the same packet closes the connection), chunked trailers, regex routes, and sessions outside memory (they are lost on restart). Other `Transfer-Encoding` codings respond 501.
 
@@ -141,7 +144,7 @@ Tests: `tests/test_phase2.ofs` (in-process) and `tests/test_phase2.sh` (sockets)
 
 - **Keep-alive:** HTTP/1.1 keeps the connection open unless the request sends `Connection: close`; HTTP/1.0 closes unless it sends `Connection: keep-alive`. A request followed by extra bytes in the same packet closes the connection.
 - **Sessions (in memory):** `session(app, req)` returns a `SessionRef` (cookie `ofs_sid`, 128 random bits); `session_get`, `session_set`, `session_end` and `session_cookie(s, res)` (adds `Set-Cookie` only for new sessions). The store is protected by a `clasp` lock and keeps at most `sess_max` (1000) sessions.
-- **Forms:** `form(req, "name")` reads urlencoded bodies; `url_decode(s)`. Bytes outside printable ASCII decode to `?` (multi-byte UTF-8 in `%XX` is not reconstructed).
+- **Forms:** `form(req, "name")` reads urlencoded bodies; `url_decode(s)`. Bytes outside printable ASCII decode to `?` (multi-byte UTF-8 in `%XX` is not reconstructed). `query(req, "name")` reads a query-string parameter with `+` and `%XX` decoded (`query_param` is an alias).
 - **Validation:** `is_int(s)`, `len_between(s, lo, hi)`, `is_email_like(s)` (light check, not RFC 5322).
 - **Concurrency:** `serve_pool(app, port, workers)`, native build only (`ofs build`). Handlers must be thread-safe.
 

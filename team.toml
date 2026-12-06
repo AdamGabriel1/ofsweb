@@ -9,7 +9,7 @@ model_deep = "claude-sonnet-5-5"   # só em etapas de raciocínio profundo (arqu
 max_parallelism = 3
 max_attempts = 2
 max_turns = 6                      # turnos de consulta ao projeto por tarefa
-command_timeout_s = 120
+command_timeout_s = 600
 reports_dir = "reports"
 # Quality gates executados ao fim de cada run (sem shell, um comando por item).
 # Exemplo: validation_commands = ["pytest -q", "ruff check ."]
