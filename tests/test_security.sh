@@ -16,7 +16,7 @@ server="tests/.security_server.$$.ofs"
 pub="tests/.security_pub.$$"
 errlog="tests/.security_err.$$"
 mkdir -p "$pub"
-cp tests/fixtures/pub/index.css "$pub/"
+cp tests/fixtures/pub/index.css tests/fixtures/pub/.x.css "$pub/"
 head -c 16777217 /dev/zero > "$pub/big.css"   # 16 MiB + 1 byte
 sed -e "s/__PORT__/$port/" -e "s|__PUB__|$pub/|" tests/security_server.tpl.ofs > "$server"
 
@@ -168,12 +168,54 @@ if [[ "$resp" == 'HTTP/1.1 400'* ]]; then
 else
   fail "M-3 .. no meio (esperado 400; resposta: $(head -n 1 <<<"$resp"))"
 fi
-# L-1: ".." codificado nao e decodificado: vira nome de arquivo inexistente (404)
-resp=$(request 'GET /..%2findex.css HTTP/1.1\r\nHost: t\r\n\r\n')
-if [[ "$resp" == 'HTTP/1.1 404'* ]] && ! grep -q 'Content-Type: text/css' <<<"$resp"; then
-  pass "L-1 ..%2f nao decodificado -> 404"
+# Espera a linha de status $2 (prefixo) para a requisicao $3.
+expect_status() {
+  local r
+  r=$(request "$3")
+  if [[ "$r" == "$2"* ]]; then pass "$1"; else fail "$1 (esperado $2; resposta: $(head -n 1 <<<"$r"))"; fi
+}
+# Espera o texto $3 no corpo da resposta à requisicao $2 (status 200).
+expect_body() {
+  local r
+  r=$(request "$2")
+  if [[ "$r" == 'HTTP/1.1 200'* ]] && grep -qF -- "$3" <<<"$r"; then pass "$1"; else fail "$1 (corpo sem: $3; resposta: $(head -n 1 <<<"$r"))"; fi
+}
+
+# L-1: "..%2f" e decodificado para "../" e barrado por has_dotdot (400)
+expect_status "L-1 ..%2f decodificado e barrado -> 400" 'HTTP/1.1 400' 'GET /..%2findex.css HTTP/1.1\r\nHost: t\r\n\r\n'
+
+# S-04: decodificacao de percentual no caminho
+expect_status "S-04 %41 casa a rota /A" 'HTTP/1.1 200' 'GET /%41 HTTP/1.1\r\nHost: t\r\n\r\n'
+expect_body "S-04 %2F nao separa segmento (pvals = a/b)" 'GET /x/a%2Fb HTTP/1.1\r\nHost: t\r\n\r\n' 'v=a/b'
+expect_status "S-04 %2F nao cria segmento nem casa /x/y -> 404" 'HTTP/1.1 404' 'GET /x%2Fy HTTP/1.1\r\nHost: t\r\n\r\n'
+expect_status "S-04 %2e%2e/index.css -> 400" 'HTTP/1.1 400' 'GET /%2e%2e/index.css HTTP/1.1\r\nHost: t\r\n\r\n'
+expect_status "S-04 %2e%2e%2findex.css -> 400" 'HTTP/1.1 400' 'GET /%2e%2e%2findex.css HTTP/1.1\r\nHost: t\r\n\r\n'
+expect_status "S-04 %2e (dotfile) -> 404" 'HTTP/1.1 404' 'GET /%2e HTTP/1.1\r\nHost: t\r\n\r\n'
+# .x.css existe em $pub. Se a checagem de dotfile rodasse antes da decodificacao, /%2ex.css
+# seria servido: o marcador SEGREDO-DOTFILE no corpo acusa isso.
+expect_status "S-04 %2ex.css (dotfile decodificado) -> 404" 'HTTP/1.1 404' 'GET /%2ex.css HTTP/1.1\r\nHost: t\r\n\r\n'
+resp=$(request 'GET /%2ex.css HTTP/1.1\r\nHost: t\r\n\r\n')
+if ! grep -q 'SEGREDO-DOTFILE' <<<"$resp"; then pass "S-04 %2ex.css nao serve o conteudo de .x.css"; else fail "S-04 %2ex.css serviu .x.css"; fi
+expect_status "S-04 .x.css literal -> 404" 'HTTP/1.1 404' 'GET /.x.css HTTP/1.1\r\nHost: t\r\n\r\n'
+expect_status "S-04 %252e%252e nao decodifica duas vezes -> 404" 'HTTP/1.1 404' 'GET /%252e%252e/index.css HTTP/1.1\r\nHost: t\r\n\r\n'
+expect_body "S-04 + no caminho permanece + (pvals = a+b)" 'GET /x/a+b HTTP/1.1\r\nHost: t\r\n\r\n' 'v=a+b'
+expect_status "S-04 %2B vira + e casa /+x" 'HTTP/1.1 200' 'GET /%2Bx HTTP/1.1\r\nHost: t\r\n\r\n'
+expect_body "S-04 %00 vira ? (pvals = ?)" 'GET /x/%00 HTTP/1.1\r\nHost: t\r\n\r\n' 'v=?'
+expect_status "S-04 %00 no estatico -> 404 (sem 500)" 'HTTP/1.1 404' 'GET /%00 HTTP/1.1\r\nHost: t\r\n\r\n'
+# CR/LF codificados em parametro de rota viram "?" no corpo (v=??...) e nenhuma linha
+# de cabecalho comeca com X-Injetado (o servidor de teste so reflete :v no corpo).
+resp=$(request 'GET /x/%0D%0AX-Injetado:%20sim HTTP/1.1\r\nHost: t\r\n\r\n')
+if [[ "$resp" == 'HTTP/1.1 200'* ]] && grep -qF 'v=??X-Injetado: sim' <<<"$resp" && ! grep -q '^X-Injetado' <<<"$resp"; then
+  pass "S-04 %0D%0A em parametro de rota vira ?? no corpo; nenhuma linha de cabecalho injetada"
 else
-  fail "L-1 ..%2f (esperado 404; resposta: $(head -n 1 <<<"$resp"))"
+  fail "S-04 %0D%0A em parametro de rota (resposta: $(head -n 1 <<<"$resp"))"
+fi
+# Bytes brutos de controle (LF cru) na request-line nao chegam a pvals: viram "?"
+resp=$(request 'GET /x/a\nb HTTP/1.1\r\nHost: t\r\n\r\n')
+if [[ "$resp" == 'HTTP/1.1 200'* ]] && [[ "$resp" == *'v=a?b' ]] && [[ "$resp" != *$'v=a\nb'* ]]; then
+  pass "S-04 LF bruto no caminho de rota vira ? (pvals sem LF)"
+else
+  fail "S-04 LF bruto no caminho de rota (resposta: $(head -n 1 <<<"$resp"))"
 fi
 
 exit $status

@@ -340,7 +340,8 @@ namespace ofsweb {
         forge k: stone = 0;
         while (k < ofs_array_len(ps)) {
             forge p: obsidian = ofs_array_get(ps, k);
-            forge x: obsidian = ofs_array_get(xs, k);
+            // o segmento e decodificado (path_decode); o padrao nao. %2F nao separa segmentos.
+            forge x: obsidian = path_decode(ofs_array_get(xs, k));
             // segmentos vazios ja foram descartados por split (L-7)
             if (ofs_str_char_at(p, 0) == 58) {
                 ofs_array_push(req.pnames, ofs_str_substr(p, 1, ofs_str_len(p) - 1));
@@ -477,10 +478,12 @@ namespace ofsweb {
         return ofs_str_eq(ofs_str_substr(s, n - m, m), suffix);
     }
 
-    // Serve arquivo de `a.pub`. Recusa caminhos com ".." (400), segmentos
-    // iniciados por "." e extensoes fora de mime_of (404).
+    // Serve arquivo de `a.pub`. Ordem: (1) decodifica %XX do caminho uma vez (path_decode),
+    // (2) "/" final vira index.html, (3) ".." em segmento -> 400, (4) segmento iniciado
+    // por "." -> 404, (5) extensao fora de mime_of -> 404, (6) existencia, tamanho e leitura.
+    // Por isso %2e%2e e barrado com 400 e %2e (.) com 404; %2F vira "/" aqui.
     vein static_file(a: App, path: obsidian) -> Response {
-        forge rel = path;
+        forge rel = path_decode(path);
         if (ends_with(rel, "/")) { rel = rel + "index.html"; }
         if (has_dotdot(rel)) {
             return text(400, "Bad Request");
@@ -675,6 +678,35 @@ namespace ofsweb {
         return out;
     }
 
+    // Decodifica %XX de um caminho em uma unica passada (o resultado nao e reprocessado,
+    // entao %252e vira "%2e"). '+' permanece '+'. Bytes decodificados fora de 32..126
+    // (inclusive %00, %0A, %0D, %09) viram "?". Bytes brutos de controle (0..31 e 127)
+    // tambem viram "?"; bytes brutos >= 128 (UTF-8) sao mantidos.
+    vein path_decode(s: obsidian) -> obsidian {
+        forge out: obsidian = "";
+        forge n = ofs_str_len(s);
+        forge i: stone = 0;
+        while (i < n) {
+            forge c = ofs_str_char_at(s, i);
+            if (c == 37 && i + 2 < n && hex_val(ofs_str_char_at(s, i + 1)) >= 0 && hex_val(ofs_str_char_at(s, i + 2)) >= 0) {
+                forge b = hex_val(ofs_str_char_at(s, i + 1)) * 16 + hex_val(ofs_str_char_at(s, i + 2));
+                if (b < 32 || b > 126) {
+                    out = out + "?";
+                } else {
+                    out = out + ascii_char(b);
+                }
+                i = i + 3;
+            } else if (c < 32 || c == 127) {
+                out = out + "?";
+                i = i + 1;
+            } else {
+                out = out + ofs_str_substr(s, i, 1);
+                i = i + 1;
+            }
+        }
+        return out;
+    }
+
     // Valor de `name` numa string urlencoded ("a=1&b=2"), ou "" se ausente.
     vein urlenc_get(src: obsidian, name: obsidian) -> obsidian {
         forge pairs = split(src, 38);
@@ -699,9 +731,14 @@ namespace ofsweb {
         return urlenc_get(req.body, name);
     }
 
-    // Parametro `name` da query string (?a=1&b=2), ou "" se ausente.
-    vein query_param(req: Request, name: obsidian) -> obsidian {
+    // Parametro `name` da query string (?a=1&b=2), com '+' e %XX decodificados, ou "" se ausente.
+    vein query(req: Request, name: obsidian) -> obsidian {
         return urlenc_get(req.query, name);
+    }
+
+    // Alias de `query` (API anterior, mantida).
+    vein query_param(req: Request, name: obsidian) -> obsidian {
+        return query(req, name);
     }
 
     // Verdadeiro se `s` for um inteiro (sinal opcional, so digitos).

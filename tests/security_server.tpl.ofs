@@ -17,6 +17,11 @@ vein boom_handler(req: Request) -> Response {
     return ofsweb.text(200, "nunca");
 }
 
+// S-04: devolve o parametro :v da rota (ja decodificado por match_path).
+vein param_handler(req: Request) -> Response {
+    return ofsweb.text(200, "v=" + ofsweb.param(req, "v"));
+}
+
 core main() {
     forge app = ofsweb.app();
     ofsweb.idle_timeout(app, 3);
@@ -25,5 +30,8 @@ core main() {
     ofsweb.get(app, "/hello", ok_handler);
     ofsweb.get(app, "/crlf", crlf_handler);
     ofsweb.get(app, "/boom", boom_handler);
+    ofsweb.get(app, "/A", ok_handler);
+    ofsweb.get(app, "/+x", ok_handler);
+    ofsweb.get(app, "/x/:v", param_handler);
     ofsweb.serve(app, __PORT__);
 }

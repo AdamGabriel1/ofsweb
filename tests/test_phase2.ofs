@@ -44,6 +44,13 @@ core main() {
     echo("cookie tema=" + ofsweb.cookie(req, "tema"));
     echo("cookie ausente=[" + ofsweb.cookie(req, "x") + "]");
 
+    // S-03: query por nome decodifica %XX e '+'; query_param e alias
+    forge qr = ofsweb.parse("GET /?a=%41&b=x+y&c=%E9 HTTP/1.1\r\n\r\n");
+    echo("query a=" + ofsweb.query(qr, "a"));
+    echo("query b=" + ofsweb.query(qr, "b"));
+    echo("query c=" + ofsweb.query(qr, "c"));
+    echo("query_param a=" + ofsweb.query_param(qr, "a"));
+
     forge a = ofsweb.app();
     ofsweb.get(a, "/hello", hello);
     ofsweb.post(a, "/only", post_only);

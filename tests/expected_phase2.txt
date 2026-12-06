@@ -4,6 +4,10 @@ header ausente=[]
 cookie sid=abc123
 cookie tema=escuro
 cookie ausente=[]
+query a=A
+query b=x y
+query c=?
+query_param a=A
 HEAD status=200
 HEAD sem corpo=true
 OPTIONS status=204 allow=GET, HEAD, OPTIONS
