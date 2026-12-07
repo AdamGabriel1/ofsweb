@@ -1,7 +1,7 @@
 # Pesquisa: instalação do OFS (Obsidian Fault Script) em Linux
 
 Tarefa T03-research. Fonte: repositório https://github.com/Samwns/Obsidian-Fault-Script
-(clone em `/tmp/claude-1000/ofs-src`, commit `39966e2`, VERSION `3.0.0`; última release publicada: `v3.0.6`).
+(clone em `/tmp/ofs-src`, commit `39966e2`, VERSION `3.0.0`; última release publicada: `v3.0.6`).
 
 ## 1. O que é o OFS
 
@@ -77,7 +77,7 @@ Termux (Android) usa `pkg install clang` e é um caminho à parte.
 
 Ambiente: CachyOS (kernel 7.3.5-2-cachyos), clang 23.1.5, llvm 23.1.5, gcc, ld.lld disponíveis.
 
-- Clone limpo de `https://github.com/Samwns/Obsidian-Fault-Script` em `/tmp/claude-1000/ofs-src`.
+- Clone limpo de `https://github.com/Samwns/Obsidian-Fault-Script` em `/tmp/ofs-src`.
 - Build do runtime: `clang -Wno-override-module -O2 -c ofs/dist/magma.ll -o selfhost/magma.o`. Sucesso em ~4 s, gerou `magma.o` (142 KB).
 - Build do compilador: `clang -Wno-override-module -Wl,--allow-multiple-definition -no-pie -rdynamic -O2 ofs/dist/ofscc.ll selfhost/magma.o -lm -o selfhost/ofscc`. Sucesso em ~2,5 min, gerou `ofscc` (2 MB).
 - `ofscc --help` funcionou.
