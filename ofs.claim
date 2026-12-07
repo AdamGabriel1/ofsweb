@@ -1,0 +1,9 @@
+name = ofsweb
+version = 0.1.0
+description = Microframework HTTP para OFS (MVP)
+author = AdamGabriel1
+license = Apache-2.0
+main = lib/ofsweb.ofs
+channel = beta
+tags = http, web, server, microframework
+include = lib, README.md, LICENSE
