@@ -1,0 +1,33 @@
+attach {F:../lib/ofsweb.ofs}
+
+// Servidor usado por tests/test_body_bytes.sh (porta __PORT__, trocada pelo script).
+// /bytes conta os bytes do corpo lidos por ofsweb.body_byte (inclui NUL).
+// /count so responde se o handler for chamado (checa que 501 nao o invoca).
+vein bytes_handler(req: Request) -> Response {
+    forge n = ofsweb.body_len(req);
+    forge i: stone = 0;
+    forge nuls: stone = 0;
+    forge sum: stone = 0;
+    while (i < n) {
+        forge c = ofsweb.body_byte(req, i);
+        if (c == 0) { nuls = nuls + 1; }
+        sum = sum + c;
+        i = i + 1;
+    }
+    return ofsweb.text(200, "len=" + ofs_stone_to_obsidian(n)
+        + " nul=" + ofs_stone_to_obsidian(nuls)
+        + " sum=" + ofs_stone_to_obsidian(sum)
+        + " last=" + ofs_stone_to_obsidian(ofsweb.body_byte(req, n - 1))
+        + " oob=" + ofs_stone_to_obsidian(ofsweb.body_byte(req, n)));
+}
+
+vein count_handler(req: Request) -> Response {
+    return ofsweb.text(200, "handler called");
+}
+
+core main() {
+    forge app = ofsweb.app();
+    ofsweb.post(app, "/bytes", bytes_handler);
+    ofsweb.post(app, "/count", count_handler);
+    ofsweb.serve(app, __PORT__);
+}

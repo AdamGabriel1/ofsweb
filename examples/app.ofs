@@ -1,0 +1,25 @@
+// Exemplo: API JSON com parametro de rota, eco de POST e arquivos estaticos.
+// Rodar:  ofs run examples/app.ofs   (porta 8080; ver README)
+attach {F:../lib/ofsweb.ofs}
+
+vein home(req: Request) -> Response {
+    return ofsweb.html(200, "<h1>ofsweb</h1><p>Olá do OFS!</p>");
+}
+
+vein get_user(req: Request) -> Response {
+    forge id = ofsweb.param(req, "id");
+    return ofsweb.json(200, "{\"id\":\"" + ofsweb.json_str(id) + "\",\"nome\":\"usuario " + ofsweb.json_str(id) + "\"}");
+}
+
+vein echo_body(req: Request) -> Response {
+    return ofsweb.json(201, "{\"recebido\":\"" + ofsweb.json_str(req.body) + "\"}");
+}
+
+core main() {
+    forge app = ofsweb.app();
+    ofsweb.static_dir(app, "public/");
+    ofsweb.get(app, "/", home);
+    ofsweb.get(app, "/api/users/:id", get_user);
+    ofsweb.post(app, "/api/echo", echo_body);
+    ofsweb.serve(app, 8080);
+}

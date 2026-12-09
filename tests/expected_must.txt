@@ -1,0 +1,8 @@
+CA-M05-a json_str=[a\"b\\c]
+CA-M05-b json_str=[x\"}]
+CA-M05-c json_str=[a\nb]
+CA-M04-a .secreto status=404
+CA-M04-a .secreto leak=false
+CA-M04-b .oculto status=404
+CA-M04-c index.css status=200
+CA-M04-d data.bin status=404

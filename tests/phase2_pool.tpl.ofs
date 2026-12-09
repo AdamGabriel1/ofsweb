@@ -1,0 +1,13 @@
+attach {F:../lib/ofsweb.ofs}
+
+// Servidor concorrente usado por tests/test_phase2.sh (compilado com `ofs build`).
+vein hello(req: Request) -> Response {
+    return ofsweb.text(200, "ola");
+}
+
+core main() {
+    forge app = ofsweb.app();
+    ofsweb.idle_timeout(app, 3);
+    ofsweb.get(app, "/hello", hello);
+    ofsweb.serve_pool(app, __PORT__, 4);
+}

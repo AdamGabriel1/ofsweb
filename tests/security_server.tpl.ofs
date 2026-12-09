@@ -1,0 +1,37 @@
+attach {F:../lib/ofsweb.ofs}
+
+// Servidor usado por tests/test_security.sh (porta __PORT__, pasta estatica __PUB__,
+// timeout ocioso de 3 s e prazo total de 4 s). Cada rota exercita um item do relatorio de seguranca.
+vein ok_handler(req: Request) -> Response {
+    return ofsweb.text(200, "ok");
+}
+
+// L-4: ctype com CR/LF tentando injetar um cabecalho.
+vein crlf_handler(req: Request) -> Response {
+    return ofsweb.respond(200, "text/plain\r\nX-Injetado: sim", "corpo");
+}
+
+// L-2: handler que lanca erro com detalhe interno.
+vein boom_handler(req: Request) -> Response {
+    if (1 == 1) { throw "segredo interno do handler"; }
+    return ofsweb.text(200, "nunca");
+}
+
+// S-04: devolve o parametro :v da rota (ja decodificado por match_path).
+vein param_handler(req: Request) -> Response {
+    return ofsweb.text(200, "v=" + ofsweb.param(req, "v"));
+}
+
+core main() {
+    forge app = ofsweb.app();
+    ofsweb.idle_timeout(app, 3);
+    ofsweb.total_timeout(app, 4);
+    ofsweb.static_dir(app, "__PUB__");
+    ofsweb.get(app, "/hello", ok_handler);
+    ofsweb.get(app, "/crlf", crlf_handler);
+    ofsweb.get(app, "/boom", boom_handler);
+    ofsweb.get(app, "/A", ok_handler);
+    ofsweb.get(app, "/+x", ok_handler);
+    ofsweb.get(app, "/x/:v", param_handler);
+    ofsweb.serve(app, __PORT__);
+}

@@ -1,0 +1,19 @@
+# Segredos locais (nunca versionar)
+.env
+.env.*
+
+# Saidas de execucao e estado do orquestrador local
+reports/
+
+# Artefatos de build
+*.o
+*.core
+ofscc
+build/
+
+# capturas do Playwright MCP (saida local, nao versionar)
+.playwright-mcp/
+
+# App de exemplo local (examples/tarefas): nao versionado
+examples/tarefas/
+*.db

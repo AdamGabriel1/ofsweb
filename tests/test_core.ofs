@@ -1,0 +1,27 @@
+attach {F:../lib/ofsweb.ofs}
+
+vein ok_handler(req: Request) -> Response {
+    return ofsweb.text(200, "ok " + req.method + " " + req.path);
+}
+
+vein user_handler(req: Request) -> Response {
+    return ofsweb.json(200, "{\"id\":\"" + ofsweb.param(req, "id") + "\"}");
+}
+
+core main() {
+    forge a = ofsweb.app();
+    ofsweb.get(a, "/hello", ok_handler);
+    ofsweb.get(a, "/users/:id", user_handler);
+
+    forge raw = "GET /users/42?x=1 HTTP/1.1\r\nHost: t\r\n\r\n";
+    forge req = ofsweb.parse(raw);
+    echo("method=" + req.method);
+    echo("path=" + req.path);
+    echo("query=" + req.query);
+    echo(ofsweb.dispatch(a, req).body);
+
+    echo(ofsweb.dispatch(a, ofsweb.parse("GET /hello HTTP/1.1\r\n\r\n")).body);
+    echo(ofsweb.dispatch(a, ofsweb.parse("POST /hello HTTP/1.1\r\n\r\n")).status);
+    echo(ofsweb.dispatch(a, ofsweb.parse("GET /nope HTTP/1.1\r\n\r\n")).status);
+    echo(ofsweb.serialize(ofsweb.json(201, "{}")));
+}
